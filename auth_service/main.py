@@ -1,18 +1,11 @@
-from fastapi import FastAPI
+"""Single ASGI entrypoint.
 
-app = FastAPI()
+The real application (routes + DI + lifespan) is assembled in
+`auth_service.src.application.app`. This module just re-exports it so
+`uvicorn main:app` (Dockerfile) and `uvicorn auth_service.src.application.app:app`
+run the exact same app.
+"""
 
+from auth_service.src.application.app import app
 
-@app.get("/health/live")
-async def health_check():
-    return {"status": "ok"}
-
-
-@app.get("/health/ready")
-async def readiness_check():
-    return {"status": "ready"}
-
-
-@app.get("/health/startup")
-async def startup_check():
-    return {"status": "startup"}
+__all__ = ["app"]

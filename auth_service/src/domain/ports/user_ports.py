@@ -1,5 +1,4 @@
 from abc import ABC, abstractmethod
-from typing import Optional
 
 from pydantic import UUID4
 
@@ -23,7 +22,7 @@ class UserRepositoryPort(ABC):
         pass
 
     @abstractmethod
-    async def get_by_id(self, user_id: UUID4) -> Optional[User]:
+    async def get_by_id(self, user_id: UUID4) -> User | None:
         """Retrieve a user by their unique identifier.
 
         Args:
@@ -35,7 +34,7 @@ class UserRepositoryPort(ABC):
         pass
 
     @abstractmethod
-    async def get_by_email(self, email: str) -> Optional[User]:
+    async def get_by_email(self, email: str) -> User | None:
         """Retrieve a user by their email address.
 
         Args:
@@ -47,7 +46,7 @@ class UserRepositoryPort(ABC):
         pass
 
     @abstractmethod
-    async def get_by_username(self, username: str) -> Optional[User]:
+    async def get_by_username(self, username: str) -> User | None:
         """Retrieve a user by their username.
 
         Args:
@@ -165,10 +164,10 @@ class UserUseCasePort(ABC):
     async def update_user(
         self,
         user_id: UUID4,
-        name: Optional[str] = None,
-        surname: Optional[str] = None,
-        email: Optional[str] = None,
-        username: Optional[str] = None,
+        name: str | None = None,
+        surname: str | None = None,
+        email: str | None = None,
+        username: str | None = None,
     ) -> User:
         """Update user profile information.
 
