@@ -1,8 +1,8 @@
-from html import escape
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse
 
 from src.application.dependencies import get_oauth_service, get_user_service
 from src.application.use_cases.oauth_use_case import OAuthService
@@ -12,48 +12,19 @@ from .DTOs.user import TokenResponse
 
 router = APIRouter(prefix="/oauth2", tags=["oauth2"])
 
+# Static login bundle (A2, ADR-0010) served from the auth service's own origin.
+# services/auth/src/adapters/rest/v1/oauth.py -> parents[4] == services/auth.
+_LOGIN_UI = Path(__file__).resolve().parents[4] / "login-ui" / "index.html"
 
-def _hidden(name: str, value: str) -> str:
-    return f'<input type="hidden" name="{escape(name)}" value="{escape(value)}">'
 
+@router.get("/authorize", response_class=FileResponse)
+async def authorize_page() -> FileResponse:
+    """Serve the auth-hosted static login page (A2).
 
-@router.get("/authorize", response_class=HTMLResponse)
-async def authorize_page(
-    client_id: str,
-    redirect_uri: str,
-    code_challenge: str,
-    response_type: str = "code",
-    scope: str = "openid",
-    state: str = "",
-    code_challenge_method: str = "S256",
-    nonce: str = "",
-) -> HTMLResponse:
-    """Serve the login page (stub — ticket 05 replaces with the A2 bundle).
-
-    The flow params are carried as hidden fields so the POST can mint a code.
+    The OAuth2/OIDC flow params stay in the query string; the page's script
+    carries them into the POST. Credentials are entered on auth's origin only.
     """
-    carried = "".join(
-        _hidden(k, v)
-        for k, v in {
-            "client_id": client_id,
-            "redirect_uri": redirect_uri,
-            "scope": scope,
-            "state": state,
-            "code_challenge": code_challenge,
-            "code_challenge_method": code_challenge_method,
-            "nonce": nonce,
-        }.items()
-    )
-    return HTMLResponse(
-        f"""<!doctype html><html><body>
-        <h1>Sign in</h1>
-        <form method="post" action="/oauth2/authorize">
-          <input name="email" type="email" placeholder="email" required>
-          <input name="password" type="password" placeholder="password" required>
-          {carried}
-          <button type="submit">Log in</button>
-        </form></body></html>"""
-    )
+    return FileResponse(_LOGIN_UI, media_type="text/html")
 
 
 @router.post("/authorize")
