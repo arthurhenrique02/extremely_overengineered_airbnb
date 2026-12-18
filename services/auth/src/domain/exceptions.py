@@ -35,3 +35,25 @@ class InvalidTokenError(DomainError):
 
 class TokenReuseError(DomainError):
     """A refresh token was replayed after rotation; its family is revoked."""
+
+
+# --- OAuth2 / OIDC (Slice B) -------------------------------------------------
+
+
+class PkceError(DomainError):
+    """The PKCE ``code_verifier`` does not satisfy the stored ``code_challenge``
+    (or an unsupported challenge method was used)."""
+
+
+class InvalidClientError(DomainError):
+    """The client is unknown or failed authentication (OAuth2 ``invalid_client``)."""
+
+
+class InvalidAuthorizationRequestError(DomainError):
+    """The ``/authorize`` request is malformed — unknown client, bad
+    ``redirect_uri``, or unsupported params (OAuth2 ``invalid_request``)."""
+
+
+class InvalidGrantError(DomainError):
+    """The authorization code is unknown, used, expired, or does not match the
+    client/redirect_uri it was issued for (OAuth2 ``invalid_grant``)."""
