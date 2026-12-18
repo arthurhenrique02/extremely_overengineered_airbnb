@@ -124,7 +124,17 @@ class OAuthService:
         )
 
         await self.codes.mark_used(code)
-        return await self._issue_pair(record.user_id)
+
+        pair = await self._issue_pair(record.user_id)
+        now = self.clock.now()
+        id_token = self.tokens.issue_id_token(
+            subject=str(record.user_id),
+            audience=client_id,  # id_token audience is the client (ADR-0009)
+            nonce=record.nonce,
+            auth_time=int(now.timestamp()),
+            expires_in=self.access_ttl,
+        )
+        return pair.model_copy(update={"id_token": id_token})
 
     async def _issue_pair(self, user_id: UUID4) -> TokenPair:
         family_id = uuid4()

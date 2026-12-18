@@ -39,6 +39,8 @@ class TokenResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int = Field(..., description="Access-token TTL in seconds")
+    # Present only on the OIDC authorization-code exchange (Slice B).
+    id_token: str | None = None
 
 
 class UserUpdateRequest(BaseModel):
