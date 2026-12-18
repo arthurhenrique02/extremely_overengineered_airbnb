@@ -135,10 +135,6 @@ class UserService(UserUseCasePort):
 
     # --- token flows (login / refresh) --------------------------------------
 
-    async def login(self, email: str, password: str) -> TokenPair:
-        user = await self.authenticate_user(email, password)
-        return await self._issue_pair(user.id)
-
     async def refresh(self, raw_refresh_token: str) -> TokenPair:
         claims = self.tokens.decode(raw_refresh_token, expected_type="refresh")
         jti = UUID(claims["jti"])
