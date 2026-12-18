@@ -10,12 +10,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.adapters.clock import SystemClock
 from src.adapters.persistence.password_hasher import Argon2PasswordHasher
 from src.adapters.persistence.repository import (
+    SqlAlchemyAuthorizationCodeRepository,
+    SqlAlchemyClientRepository,
     SqlAlchemyRefreshTokenRepository,
     SqlAlchemyUserRepository,
 )
 from src.adapters.security.jwt_token import JwtTokenAdapter
 from src.adapters.security.password_policy import DefaultPasswordPolicy
 from src.application.settings import Settings, get_settings
+from src.application.use_cases.oauth_use_case import OAuthService
 from src.application.use_cases.user_use_case import UserService
 from src.domain.exceptions import InvalidTokenError
 from src.domain.models.user import User
@@ -83,6 +86,23 @@ def get_user_service(
         clock=get_clock(),
         access_ttl_seconds=settings.access_token_ttl_seconds,
         refresh_ttl_seconds=settings.refresh_token_ttl_seconds,
+    )
+
+
+def get_oauth_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> OAuthService:
+    return OAuthService(
+        clients=SqlAlchemyClientRepository(session),
+        codes=SqlAlchemyAuthorizationCodeRepository(session),
+        hasher=get_hasher(),
+        tokens=get_token_adapter(),
+        refresh_tokens=SqlAlchemyRefreshTokenRepository(session),
+        clock=get_clock(),
+        access_ttl_seconds=settings.access_token_ttl_seconds,
+        refresh_ttl_seconds=settings.refresh_token_ttl_seconds,
+        code_ttl_seconds=settings.oauth_code_ttl_seconds,
     )
 
 

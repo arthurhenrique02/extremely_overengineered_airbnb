@@ -51,6 +51,20 @@ class Settings(BaseSettings):
     access_token_ttl_seconds: int = 900  # 15 min
     refresh_token_ttl_seconds: int = 1209600  # 14 days
 
+    # --- OAuth2 / OIDC (Slice B) --------------------------------------------
+    # Public issuer URL; used for OIDC discovery + id_token `iss` (tickets 03/04).
+    oidc_issuer: str = "http://localhost:8000"
+    # Authorization codes are short-lived + single-use (stored in Cockroach).
+    oauth_code_ttl_seconds: int = 60
+
+    # Seeded confidential BFF client (ADR-0008). In prod the secret is mounted
+    # from Vault; empty secret here means "don't seed" (dev convenience).
+    bff_client_id: str = "bff"
+    bff_redirect_uris: list[str] = Field(
+        default_factory=lambda: ["http://localhost:3000/auth/callback"]
+    )
+    bff_client_secret: str = ""
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -1,0 +1,171 @@
+"""Component test for the full OAuth2 authorization-code + PKCE flow (ticket 02).
+
+Docker-gated: needs a real Cockroach (Testcontainers) via `cockroach_url`. Runs
+in CI / locally with Docker; it is skipped-by-absence in environments without it.
+Drives the whole dance headless: register -> /oauth2/authorize -> follow the
+redirect for the code -> /oauth2/token -> use the access token on /v1/users/me.
+"""
+
+import httpx
+import pytest
+
+pytestmark = pytest.mark.integration
+
+# RFC 7636 Appendix B pair.
+VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+REDIRECT = "https://bff.local/callback"
+CLIENT_ID = "bff"
+CLIENT_SECRET = "bff-super-secret"
+
+USER = {
+    "name": "Arthur",
+    "surname": "Henrique",
+    "birth_date": "1990-01-15",
+    "email": "arthur@example.com",
+    "username": "arthur",
+    "password": "secret123",
+}
+
+
+@pytest.fixture
+async def oauth_client(cockroach_url: str):
+    """App on real Cockroach with the confidential BFF client seeded."""
+    from src.adapters.persistence.database import DatabaseConfig
+    from src.adapters.persistence.models._sqlalchemy import Base
+    from src.adapters.persistence.models._sqlalchemy.client import ClientModel
+    from src.adapters.persistence.password_hasher import Argon2PasswordHasher
+    from src.application.app import create_application
+
+    db = DatabaseConfig(database_url=cockroach_url)
+    async with db.engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+
+    hasher = Argon2PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1)
+    async for session in db.get_session():
+        session.add(
+            ClientModel(
+                client_id=CLIENT_ID,
+                is_confidential=True,
+                redirect_uris=[REDIRECT],
+                allowed_scopes=["openid"],
+                client_secret_hash=hasher.hash_password(CLIENT_SECRET),
+            )
+        )
+        await session.commit()
+        break
+
+    app = create_application()
+    app.state.db = db
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://test", follow_redirects=False
+    ) as c:
+        yield c
+    await db.close()
+
+
+def _code_from_location(location: str) -> str:
+    query = httpx.URL(location).params
+    return query["code"]
+
+
+async def test_full_code_pkce_flow_yields_usable_access_token(oauth_client):
+    await oauth_client.post("/v1/auth/register", json=USER)
+
+    authorize = await oauth_client.post(
+        "/oauth2/authorize",
+        data={
+            "email": USER["email"],
+            "password": USER["password"],
+            "client_id": CLIENT_ID,
+            "redirect_uri": REDIRECT,
+            "scope": "openid",
+            "state": "xyz",
+            "code_challenge": CHALLENGE,
+            "code_challenge_method": "S256",
+            "nonce": "n-1",
+        },
+    )
+    assert authorize.status_code == 303
+    location = authorize.headers["location"]
+    assert location.startswith(REDIRECT)
+    assert "state=xyz" in location
+    code = _code_from_location(location)
+
+    token = await oauth_client.post(
+        "/oauth2/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": REDIRECT,
+            "client_id": CLIENT_ID,
+            "client_secret": CLIENT_SECRET,
+            "code_verifier": VERIFIER,
+        },
+    )
+    assert token.status_code == 200
+    access = token.json()["access_token"]
+    assert token.json()["refresh_token"]
+
+    me = await oauth_client.get(
+        "/v1/users/me", headers={"Authorization": f"Bearer {access}"}
+    )
+    assert me.status_code == 200
+    assert me.json()["email"] == USER["email"]
+
+
+async def test_code_is_single_use(oauth_client):
+    await oauth_client.post("/v1/auth/register", json=USER)
+    authorize = await oauth_client.post(
+        "/oauth2/authorize",
+        data={
+            "email": USER["email"],
+            "password": USER["password"],
+            "client_id": CLIENT_ID,
+            "redirect_uri": REDIRECT,
+            "code_challenge": CHALLENGE,
+            "code_challenge_method": "S256",
+        },
+    )
+    code = _code_from_location(authorize.headers["location"])
+    body = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": REDIRECT,
+        "client_id": CLIENT_ID,
+        "client_secret": CLIENT_SECRET,
+        "code_verifier": VERIFIER,
+    }
+    assert (await oauth_client.post("/oauth2/token", data=body)).status_code == 200
+    # replay the same code -> rejected
+    assert (await oauth_client.post("/oauth2/token", data=body)).status_code == 400
+
+
+async def test_wrong_verifier_rejected(oauth_client):
+    await oauth_client.post("/v1/auth/register", json=USER)
+    authorize = await oauth_client.post(
+        "/oauth2/authorize",
+        data={
+            "email": USER["email"],
+            "password": USER["password"],
+            "client_id": CLIENT_ID,
+            "redirect_uri": REDIRECT,
+            "code_challenge": CHALLENGE,
+            "code_challenge_method": "S256",
+        },
+    )
+    code = _code_from_location(authorize.headers["location"])
+    token = await oauth_client.post(
+        "/oauth2/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": REDIRECT,
+            "client_id": CLIENT_ID,
+            "client_secret": CLIENT_SECRET,
+            "code_verifier": "wrong-verifier",
+        },
+    )
+    assert token.status_code == 400
