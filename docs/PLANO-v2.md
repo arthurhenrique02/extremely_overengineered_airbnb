@@ -168,31 +168,32 @@ O resto é expansão incremental. Cada serviço segue o padrão hexagonal.
 | # | Serviço | Lang | Banco | Padrões-chave |
 |---|---------|------|-------|---------------|
 | 9 | **BFF** (web) | Node/Bun | Redis (sessão) | token-handler, cookie opaco, CSRF, response-shaping |
-| 10 | **Notification** | Py | Redis + Kafka | fan-out (e-mail/push), idempotente, DLQ |
-| 11 | **Analytics/Clickstream** | Go/Py (consumer) | ClickHouse | OLAP de eventos de uso |
+| 10 | **edge-authz** (PEP) | Go | — (chama SpiceDB) | implementa Envoy `ext_authz` → SpiceDB `CheckPermission`; valida JWT via JWKS. Tradutor Envoy↔SpiceDB |
+| 11 | **Notification** | Py | Redis + Kafka | fan-out (e-mail/push), idempotente, DLQ |
+| 12 | **Analytics/Clickstream** | Go/Py (consumer) | ClickHouse | OLAP de eventos de uso |
 
 ### Trust & Safety (expansão)
 
 | # | Serviço | Lang | Banco | Padrões-chave |
 |---|---------|------|-------|---------------|
-| 12 | **Verification/KYC** | Py | Cockroach + SeaweedFS | Saga, OCR/face-match, PII cripto, porta p/ vendor |
-| 13 | **Fraud/Risk** *(stretch)* | Py | Cockroach (+ sinais ClickHouse) | scoring de signup/booking/payment |
-| 14 | **Payout/Ledger** *(stretch)* | Go | Cockroach + Event Store | repasse ao host; pode nascer dentro do Payment |
+| 13 | **Verification/KYC** | Py | Cockroach + SeaweedFS | Saga, OCR/face-match, PII cripto, porta p/ vendor |
+| 14 | **Fraud/Risk** *(stretch)* | Py | Cockroach (+ sinais ClickHouse) | scoring de signup/booking/payment |
+| 15 | **Payout/Ledger** *(stretch)* | Go | Cockroach + Event Store | repasse ao host; pode nascer dentro do Payment |
 
 ### Engajamento (expansão)
 
 | # | Serviço | Lang | Banco | Padrões-chave |
 |---|---------|------|-------|---------------|
-| 15 | **Review** | Py | Cockroach | moderação simples |
-| 16 | **Messaging** | Go | **Cassandra** | chat host↔guest, WebSocket, time-series por conversa |
-| 17 | **Wishlist/Favorites** | Go | Cockroach | serviço simples — bom primeiro Go end-to-end |
+| 16 | **Review** | Py | Cockroach | moderação simples |
+| 17 | **Messaging** | Go | **Cassandra** | chat host↔guest, WebSocket, time-series por conversa |
+| 18 | **Wishlist/Favorites** | Go | Cockroach | serviço simples — bom primeiro Go end-to-end |
 
 ### IA
 
 | # | Serviço | Lang | Banco | Padrões-chave |
 |---|---------|------|-------|---------------|
-| 18 | **Recommendation** | Py | Neo4j | grafo user↔listing↔booking; Cypher |
-| 19 | **Concierge** | Py | — (chama serviços via gRPC; OpenSearch kNN p/ RAG) | agente LLM (modelo via `LLMPort`), function-calling nativo; MCP opcional |
+| 19 | **Recommendation** | Py | Neo4j | grafo user↔listing↔booking; Cypher |
+| 20 | **Concierge** | Py | — (chama serviços via gRPC; OpenSearch kNN p/ RAG) | agente LLM (modelo via `LLMPort`), function-calling nativo; MCP opcional |
 
 ---
 
@@ -231,7 +232,7 @@ Camadas (vários **PEP**, um **PDP**):
 |--------|-------|------------|-------|
 | IdP | emite identidade/token | **auth_service** | — |
 | Sessão web | token server-side, cookie opaco | **BFF (Node/Bun)** | token-handler |
-| Borda | TLS, rate-limit, authz coarse | **Envoy Gateway** (ext_authz → SpiceDB) | PEP |
+| Borda | TLS, rate-limit, authz coarse | **Envoy Gateway** + **edge-authz** (ext_authz → SpiceDB) | PEP |
 | Decisão de política | ReBAC/ABAC central | **SpiceDB** | PDP |
 | Serviço | authz fina de domínio | cada microserviço (check no SpiceDB) | PEP |
 | Mesh | mTLS serviço↔serviço | **Istio ambient** | — |
@@ -333,7 +334,7 @@ extremely_overengineered_airbnb/
 ├── services/
 │   ├── auth/ (Py)  user/ (Go)  listing/ (Go)  media/ (Go)
 │   ├── search/ (Go)  availability/ (Go)  booking/ (Go)  payment/ (Go)
-│   ├── bff/ (Node/Bun)  notification/ (Py)  analytics/ (Go)
+│   ├── bff/ (Node/Bun)  edge-authz/ (Go)  notification/ (Py)  analytics/ (Go)
 │   ├── verification/ (Py)  review/ (Py)  messaging/ (Go)  wishlist/ (Go)
 │   └── recommendation/ (Py)  concierge/ (Py)
 └── .github/workflows/             # CI path-based por serviço
@@ -454,10 +455,13 @@ extremely_overengineered_airbnb/
 Cada fase entrega algo rodável de ponta a ponta e ensina um pilar. Não pular fase. (Passo-a-passo
 detalhado por serviço será elaborado à parte.)
 
+**Planos detalhados:** Fase 0 → [`auth_service/fase-0-plan.md`](auth_service/fase-0-plan.md) ·
+Fase 1 → [`fase-1-plan.md`](fase-1-plan.md).
+
 | Fase | Entrega | Pilar aprendido |
 |------|---------|-----------------|
 | **0** | Fechar `auth_service`: IdP real (OAuth2/OIDC/JWKS/refresh) rodando local (docker-compose + Cockroach), rotas + use case + DI + Alembic + testes | AuthN, hexagonal, OAuth2 |
-| **1** | BFF (token-handler, cookie opaco) · Envoy Gateway na borda · SpiceDB + modelo inicial · O11y (OTel+Beyla+LGTM) · CI (GH Actions + Trivy/Cosign) | Sessão segura, PDP/ReBAC, observabilidade, CI |
+| **1** | `apps/web` (thin) · BFF (token-handler, cookie opaco) · Envoy Gateway na borda · SpiceDB + modelo inicial + **edge-authz** (ext_authz→SpiceDB) · O11y (OTel+Beyla+LGTM) · CI (GH Actions + Trivy/Cosign) | Sessão segura, PDP/ReBAC, observabilidade, CI |
 | **2** | `listing` + `media` · `shared-protos` + buf · gRPC Listing↔Auth · **Istio ambient** (mTLS interno) | gRPC, contratos, service mesh |
 | **3** | **Kafka (Strimzi)** + Outbox no Listing + Debezium CDC · `search` (OpenSearch, CQRS) · tuplas SpiceDB por evento | Event-driven, Outbox/CDC, CQRS |
 | **4** | `availability` · `booking` (Saga) · `payment` (Event Sourcing + Stripe test-mode, webhook HMAC) | Saga, idempotência, Event Sourcing, pagamento |
@@ -485,9 +489,11 @@ detalhado por serviço será elaborado à parte.)
 
 | Área | Situação |
 |------|----------|
-| `auth_service` | Hexagonal montado (domain/ports/adapters/application). **Lógica incompleta**: rotas REST vazias, sem use case concreto, sem TokenService/JWKS, sem wiring/DI, app duplicado (`main.py` vs `application/app.py`), URL hardcoded, `datetime.utcnow` deprecado, linha morta no `password_hasher`, sem migrations, sem testes. |
-| `shared-infra/k8s` | Namespaces, Kong (values + RBAC), RBAC de microserviços. **Nota**: Kong será substituído por Envoy Gateway (§1); RBAC reaproveitável. Reconciliar mismatch de ServiceAccount (`auth-service-sa` vs `auth-service`). |
+| `services/auth` | Movido de `auth_service/` → `services/auth/` (project root próprio; imports `src.…`) na Slice 0 da Fase 1. **Slice A completa**: `register/login/refresh/me`, JWT assimétrico + JWKS, DI/composition root, migrations Alembic, docker-compose (Cockroach), testes unit (29 ✓) + integração/componente (Testcontainers). **Pendente**: Slice B (OAuth2 code+PKCE + OIDC discovery + rotação de `kid`). |
+| `shared-infra/k8s` | Namespaces, Kong (values + RBAC), RBAC de microserviços. **Nota**: Kong será substituído por Envoy Gateway (§1) — manifests Kong removidos na Slice 0 da Fase 1; RBAC reaproveitável. Reconciliar mismatch de ServiceAccount (`auth-service-sa` vs `auth-service`). |
 | `MICROSERVICE_TEMPLATE.md` | Template k8s production-ready (deploy, service, ingress, probes, security context, anti-affinity). |
+| Planejamento | Fase 0 planejada ([`auth_service/fase-0-plan.md`](auth_service/fase-0-plan.md)) + 7 ADRs. **Fase 1 planejada** ([`fase-1-plan.md`](fase-1-plan.md)): slices `0→A→B→C`, novos `services/bff` (Bun+Hono), `services/edge-authz` (Go), `apps/web` (React+TS thin); ADRs [bff/0001](bff/adr/0001-bun-hono.md), [edge-authz/0001](edge-authz/adr/0001-standalone-go-ext-authz-translator.md); [`GLOSSARY.md`](../GLOSSARY.md) (contexto Authorization). |
 
 **Próximo passo imediato**: Fase 0 — completar `auth_service` como IdP real
-(`register → login → me` rodando local + testado). Depois Fase 1.
+(`register → login → me` rodando local + testado), incluindo Slice B (OAuth2 code+PKCE + OIDC
+discovery), que é **pré-requisito** do BFF na Fase 1. Depois Fase 1 (ver plano detalhado).

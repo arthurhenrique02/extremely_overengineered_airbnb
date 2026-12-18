@@ -1,127 +1,57 @@
 # Shared Kubernetes Infrastructure
 
-This folder contains shared Kubernetes configurations for the microservices architecture with Kong API Gateway.
+Shared Kubernetes configuration for the microservices architecture. The north-south edge is
+**Envoy Gateway** (Kubernetes Gateway API), introduced in **Fase 1** — see
+[`docs/fase-1-plan.md`](../../docs/fase-1-plan.md). Kong (the original edge) has been retired.
 
-## Folder Structure
+## Folder structure
 
 ```
 shared-infra/k8s/
-├── namespace.yaml              # Create microservices and kong namespaces
-├── kong/
-│   ├── kong-values.yaml        # Helm values for Kong installation
-│   └── kong-rbac.yaml          # RBAC for Kong Ingress Controller
-├── microservices-rbac.yaml     # RBAC for all microservices
-└── README.md                   # This file
+├── namespace.yaml              # microservices namespace
+├── microservices-rbac.yaml     # shared Role + bindings (SAs are owned per service)
+└── README.md                   # this file
 ```
 
-## Deployment Order
+Per PLANO §11, future edge/authz/observability manifests land under
+`shared-infra/k8s/gateway/`, `shared-infra/k8s/authz/`, and `shared-infra/observability/`
+as Fase 1 slices add them.
 
-1. **Create Namespaces:**
+## Deployment order
+
+1. **Namespace:**
    ```bash
    kubectl apply -f namespace.yaml
    ```
 
-2. **Setup Kong API Gateway:**
-   ```bash
-   # Add Kong Helm repository
-   helm repo add kong https://charts.konghq.com
-   helm repo update
-   
-   # Install Kong
-   helm install kong kong/kong -f kong/kong-values.yaml -n kong
-   
-   # Or apply RBAC first
-   kubectl apply -f kong/kong-rbac.yaml
-   ```
-
-3. **Setup Microservices RBAC:**
+2. **Shared RBAC:**
    ```bash
    kubectl apply -f microservices-rbac.yaml
    ```
 
-4. **Deploy Individual Microservices:**
+3. **Edge (Envoy Gateway):** installed in Fase 1 Slice A (`shared-infra/k8s/gateway/`).
+
+4. **Individual services:** each service owns its manifests under `services/<name>/infra/k8s/`:
    ```bash
-   # Deploy auth-service
-   kubectl apply -f ../auth_service/infra/k8s/manifests/
-   
-   # Deploy cart-service (when created)
-   kubectl apply -f ../cart_service/infra/k8s/manifests/
+   kubectl apply -f ../../services/auth/infra/k8s/manifests/
    ```
 
-## Architecture Overview
+## ServiceAccount ownership
 
-```
-┌─────────────────────────────────────────────────┐
-│             Kong API Gateway                    │
-│    (Load Balancer + API Management)             │
-│  Namespace: kong                                │
-└────────────────────┬────────────────────────────┘
-                     │
-        ┌────────────┼────────────┐
-        │            │            │
-    ┌───▼──────┐  ┌──▼────────┐ ┌──▼────────┐
-    │   Auth   │  │   Cart    │ │  Other... │
-    │ Service  │  │  Service  │ │ Services  │
-    │ (3 pods) │  │ (3 pods)  │ │           │
-    └──────────┘  └───────────┘ └───────────┘
-    Namespace: microservices
-```
+Each service **owns** its ServiceAccount in its own manifests (e.g. `services/auth` defines
+`auth-service-sa`). `microservices-rbac.yaml` only grants the shared read-only Role and binds
+it to those ServiceAccounts — it does not create them, avoiding the earlier name mismatch.
 
-## Adding New Microservices
+## Adding a new microservice
 
-When adding a new microservice (e.g., `cart_service`, `order_service`):
+1. Create `services/<name>/` mirroring `services/auth/`.
+2. Add `infra/k8s/manifests/` (`deploy.yaml`, `service.yaml`, `configmap.yaml`,
+   `secrets.yaml`, `serviceaccount.yaml`) and an `HTTPRoute` once Envoy Gateway is up.
+3. Bind its ServiceAccount in `microservices-rbac.yaml` if it needs the shared Role.
 
-1. Create a new folder: `cart_service/`
-2. Mirror the structure of `auth_service/`
-3. Create `infra/k8s/manifests/` with:
-   - `deploy.yaml` or `deploy-[version].yaml`
-   - `service.yaml`
-   - `ingress.yaml` (Kong Ingress)
-   - `configmap.yaml`
-   - `secrets.yaml`
-4. Add ServiceAccount entry to `microservices-rbac.yaml`
-5. Deploy using `kubectl apply -f cart_service/infra/k8s/manifests/`
+## Security notes
 
-## Kong Service Discovery
-
-Services are automatically discovered via:
-- **Kubernetes Service name**: Used as upstream in Kong
-- **Namespace**: `microservices`
-- **Service mesh**: Optional (Istio, Linkerd)
-
-Kong will load balance traffic to all healthy pods using the Service DNS name.
-
-## Security Considerations
-
-- ServiceAccount tokens are **mounted** (required for discovery)
-- RBAC limits permissions to minimum necessary
-- Read-only root filesystem enforced in containers
-- Security context properly configured
-- Network policies can be added if needed
-
-## Kong Ingress Examples
-
-See individual service `infra/k8s/manifests/ingress.yaml` for Kong Ingress definitions.
-
-Example Kong Ingress:
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: auth-service-ingress
-  namespace: microservices
-  annotations:
-    kubernetes.io/ingress.class: kong
-spec:
-  rules:
-    - host: auth.example.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: auth-service
-                port:
-                  number: 8000
-```
+- ServiceAccount tokens mounted only where needed.
+- RBAC limited to the minimum (read-only configmaps/pods).
+- Read-only root filesystem + security context enforced in containers.
+- NetworkPolicies and mTLS (Istio ambient) arrive in Fase 2.

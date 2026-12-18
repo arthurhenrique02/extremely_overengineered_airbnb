@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Base (production-shaped) manifests for the auth service.
+# The Kong ingress was removed in Fase 1 — Envoy Gateway HTTPRoute lands in
+# ticket 03. The kind dev overlay lives at ../overlays/kind.
+resources:
+  - serviceaccount.yaml
+  - configmap.yaml
+  - secrets.yaml
+  - service.yaml
+  - deploy.yaml

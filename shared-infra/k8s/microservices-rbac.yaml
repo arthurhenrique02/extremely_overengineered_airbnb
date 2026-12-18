@@ -1,12 +1,7 @@
 ---
-# RBAC for microservices to allow read-only API access if needed
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: auth-service
-  namespace: microservices
-
----
+# RBAC for microservices to allow read-only API access if needed.
+# The ServiceAccount itself is owned by each service (services/auth defines
+# `auth-service-sa`); this file only grants the shared Role + binding.
 # Role for read-only API access (optional, for observability/monitoring)
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -33,5 +28,5 @@ roleRef:
   name: microservice-reader
 subjects:
   - kind: ServiceAccount
-    name: auth-service
+    name: auth-service-sa
     namespace: microservices

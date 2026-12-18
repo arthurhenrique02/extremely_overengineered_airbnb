@@ -1,0 +1,50 @@
+# Local dev stack for the auth service (services/auth): CockroachDB + the service.
+# Run from the service root:
+#   docker compose -f infra/docker/docker-compose.yml up --build
+name: auth-service
+
+services:
+  crdb:
+    image: cockroachdb/cockroach:latest
+    command: start-single-node --insecure
+    ports:
+      - "26257:26257"   # SQL
+      - "8080:8080"     # Admin UI
+    healthcheck:
+      test: ["CMD", "cockroach", "sql", "--insecure", "-e", "SELECT 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - crdb-data:/cockroach/cockroach-data
+
+  crdb-init:
+    image: cockroachdb/cockroach:latest
+    depends_on:
+      crdb:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - cockroach sql --insecure --host crdb -e 'CREATE DATABASE IF NOT EXISTS auth_db'
+    restart: "no"
+
+  auth-service:
+    build:
+      context: ../..            # the services/auth project root
+      dockerfile: infra/docker/Dockerfile
+    working_dir: /app
+    command: >
+      sh -c "alembic upgrade head &&
+             uvicorn src.application.app:app --host 0.0.0.0 --port 8000"
+    environment:
+      AUTH_DATABASE_URL: cockroachdb+asyncpg://root@crdb:26257/auth_db
+      AUTH_ENVIRONMENT: development
+    ports:
+      - "8000:8000"
+    depends_on:
+      crdb-init:
+        condition: service_completed_successfully
+
+volumes:
+  crdb-data:
