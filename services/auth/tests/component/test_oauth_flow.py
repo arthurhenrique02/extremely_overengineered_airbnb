@@ -143,6 +143,33 @@ async def test_code_is_single_use(oauth_client):
     assert (await oauth_client.post("/oauth2/token", data=body)).status_code == 400
 
 
+async def test_authorize_page_served_for_valid_request(oauth_client):
+    resp = await oauth_client.get(
+        "/oauth2/authorize",
+        params={
+            "client_id": CLIENT_ID,
+            "redirect_uri": REDIRECT,
+            "code_challenge": CHALLENGE,
+            "code_challenge_method": "S256",
+        },
+    )
+    assert resp.status_code == 200
+    assert "text/html" in resp.headers["content-type"]
+
+
+async def test_authorize_rejects_unknown_client(oauth_client):
+    resp = await oauth_client.get(
+        "/oauth2/authorize",
+        params={
+            "client_id": "ghost",
+            "redirect_uri": REDIRECT,
+            "code_challenge": CHALLENGE,
+        },
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid_request"
+
+
 async def test_wrong_verifier_rejected(oauth_client):
     await oauth_client.post("/v1/auth/register", json=USER)
     authorize = await oauth_client.post(

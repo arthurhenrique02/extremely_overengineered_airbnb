@@ -2,23 +2,22 @@
 
 `authorize` mints a single-use code after the user has authenticated (the route
 authenticates first, then calls this). `exchange_code` validates the code + PKCE
-+ client, then issues the token pair. Token-pair issuance mirrors the refresh
-flow in UserService (see ADR-0004); shared issuance is a code-review cleanup.
++ client, then issues the token pair (shared with the refresh flow via
+`issue_token_pair`) plus the OIDC id_token.
 """
 
 import secrets
 from datetime import timedelta
-from uuid import uuid4
 
 from pydantic import UUID4
 
+from src.application.use_cases._issuance import issue_token_pair
 from src.domain.exceptions import (
     InvalidAuthorizationRequestError,
     InvalidClientError,
     InvalidGrantError,
 )
 from src.domain.models.authorization_code import AuthorizationCode
-from src.domain.models.refresh_token import RefreshToken
 from src.domain.models.token import TokenPair
 from src.domain.ports.clock_port import ClockPort
 from src.domain.ports.oauth_ports import (
@@ -53,6 +52,34 @@ class OAuthService:
         self.refresh_ttl = refresh_ttl_seconds
         self.code_ttl = code_ttl_seconds
 
+    async def validate_authorization_request(
+        self,
+        client_id: str,
+        redirect_uri: str,
+        code_challenge: str,
+        code_challenge_method: str,
+    ) -> None:
+        """Validate an /authorize request before any login page is shown.
+
+        Rejecting here (not redirecting) is deliberate: an unregistered client or
+        redirect_uri must never reach the login form (open-redirect / phishing).
+
+        Raises:
+            InvalidAuthorizationRequestError: unknown client, unregistered
+                redirect_uri, missing challenge, or non-S256 method.
+        """
+        client = await self.clients.get_by_client_id(client_id)
+        if client is None:
+            raise InvalidAuthorizationRequestError(f"unknown client '{client_id}'")
+        if not client.allows_redirect_uri(redirect_uri):
+            raise InvalidAuthorizationRequestError("redirect_uri not registered")
+        if not code_challenge:
+            raise InvalidAuthorizationRequestError("code_challenge is required (PKCE)")
+        if code_challenge_method != "S256":
+            raise InvalidAuthorizationRequestError(
+                "unsupported code_challenge_method (S256 only)"
+            )
+
     async def authorize(
         self,
         user_id: UUID4,
@@ -64,12 +91,9 @@ class OAuthService:
         nonce: str | None,
     ) -> str:
         """Mint a single-use authorization code for an authenticated user."""
-        client = await self.clients.get_by_client_id(client_id)
-        if client is None:
-            raise InvalidAuthorizationRequestError(f"unknown client '{client_id}'")
-        if not client.allows_redirect_uri(redirect_uri):
-            raise InvalidAuthorizationRequestError("redirect_uri not registered")
-
+        await self.validate_authorization_request(
+            client_id, redirect_uri, code_challenge, code_challenge_method
+        )
         now = self.clock.now()
         code = secrets.token_urlsafe(32)
         await self.codes.add(
@@ -125,7 +149,14 @@ class OAuthService:
 
         await self.codes.mark_used(code)
 
-        pair = await self._issue_pair(record.user_id)
+        pair = await issue_token_pair(
+            self.tokens,
+            self.refresh_tokens,
+            self.clock,
+            record.user_id,
+            self.access_ttl,
+            self.refresh_ttl,
+        )
         now = self.clock.now()
         id_token = self.tokens.issue_id_token(
             subject=str(record.user_id),
@@ -135,24 +166,3 @@ class OAuthService:
             expires_in=self.access_ttl,
         )
         return pair.model_copy(update={"id_token": id_token})
-
-    async def _issue_pair(self, user_id: UUID4) -> TokenPair:
-        family_id = uuid4()
-        jti = uuid4()
-        now = self.clock.now()
-        await self.refresh_tokens.add(
-            RefreshToken(
-                jti=jti,
-                user_id=user_id,
-                family_id=family_id,
-                expires_at=now + timedelta(seconds=self.refresh_ttl),
-                created_at=now,
-            )
-        )
-        access = self.tokens.issue_access_token(str(user_id), self.access_ttl)
-        refresh = self.tokens.issue_refresh_token(
-            str(user_id), str(jti), str(family_id), self.refresh_ttl
-        )
-        return TokenPair(
-            access_token=access, refresh_token=refresh, expires_in=self.access_ttl
-        )

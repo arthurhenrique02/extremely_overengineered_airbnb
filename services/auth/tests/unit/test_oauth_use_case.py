@@ -120,6 +120,38 @@ async def test_exchange_wrong_verifier_raises(service: OAuthService):
         )
 
 
+async def test_validate_request_accepts_registered_client_and_redirect(service):
+    await service.validate_authorization_request(
+        "bff", REDIRECT, CHALLENGE, "S256"
+    )  # must not raise
+
+
+async def test_validate_request_unknown_client_raises(service):
+    with pytest.raises(InvalidAuthorizationRequestError):
+        await service.validate_authorization_request(
+            "ghost", REDIRECT, CHALLENGE, "S256"
+        )
+
+
+async def test_validate_request_bad_redirect_raises(service):
+    with pytest.raises(InvalidAuthorizationRequestError):
+        await service.validate_authorization_request(
+            "bff", "https://evil.local/cb", CHALLENGE, "S256"
+        )
+
+
+async def test_validate_request_missing_challenge_raises(service):
+    with pytest.raises(InvalidAuthorizationRequestError):
+        await service.validate_authorization_request("bff", REDIRECT, "", "S256")
+
+
+async def test_validate_request_plain_method_raises(service):
+    with pytest.raises(InvalidAuthorizationRequestError):
+        await service.validate_authorization_request(
+            "bff", REDIRECT, CHALLENGE, "plain"
+        )
+
+
 async def test_exchange_wrong_client_secret_raises(service: OAuthService):
     code = await _authorize(service)
     with pytest.raises(InvalidClientError):

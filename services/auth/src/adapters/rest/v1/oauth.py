@@ -18,12 +18,23 @@ _LOGIN_UI = Path(__file__).resolve().parents[4] / "login-ui" / "index.html"
 
 
 @router.get("/authorize", response_class=FileResponse)
-async def authorize_page() -> FileResponse:
-    """Serve the auth-hosted static login page (A2).
+async def authorize_page(
+    oauth: Annotated[OAuthService, Depends(get_oauth_service)],
+    client_id: str,
+    redirect_uri: str,
+    code_challenge: str,
+    code_challenge_method: str = "S256",
+) -> FileResponse:
+    """Validate the request, then serve the auth-hosted static login page (A2).
 
-    The OAuth2/OIDC flow params stay in the query string; the page's script
-    carries them into the POST. Credentials are entered on auth's origin only.
+    Validation happens *before* the page is shown so an unknown client or
+    unregistered redirect_uri never reaches the login form. The remaining flow
+    params stay in the query string; the page's script carries them into the
+    POST. Credentials are entered on auth's origin only.
     """
+    await oauth.validate_authorization_request(
+        client_id, redirect_uri, code_challenge, code_challenge_method
+    )
     return FileResponse(_LOGIN_UI, media_type="text/html")
 
 
