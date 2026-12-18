@@ -1,0 +1,88 @@
+# Path-based CI for the auth service. This is the Fase 1 template (ticket 11);
+# ticket 12 adds sibling workflows for bff / edge-authz / web with the same shape.
+# Flow: lint -> test -> build -> Trivy scan -> Cosign keyless sign -> push.
+# Deploy stays manual until Fase 7 (ArgoCD).
+name: auth-ci
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/auth/**"
+      - ".github/workflows/auth-ci.yml"
+  pull_request:
+    paths:
+      - "services/auth/**"
+      - ".github/workflows/auth-ci.yml"
+
+# Least privilege; id-token:write is required for Cosign keyless (OIDC).
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/auth-service
+
+defaults:
+  run:
+    working-directory: services/auth
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Sync deps
+        run: uv sync --locked
+      - name: Lint (ruff)
+        run: uv run ruff check .
+      - name: Test (unit + integration via Testcontainers)
+        # ubuntu-latest has Docker, so Testcontainers can start Cockroach.
+        run: uv run pytest -q
+
+  build-scan-sign:
+    # Build + push + sign only land images from main; PRs stop after lint-test.
+    needs: lint-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # Cosign keyless (Sigstore OIDC)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: services/auth
+          file: services/auth/infra/docker/Dockerfile
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+
+      - name: Trivy scan (fail on CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign image (keyless)
+        # Keyless: identity bound to the GitHub OIDC token, no stored key.
+        run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"

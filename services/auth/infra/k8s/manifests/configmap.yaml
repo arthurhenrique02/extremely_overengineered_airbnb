@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: auth-service-config
+  namespace: microservices
+  labels:
+    app: auth-service
+    version: 1.0.0
+data:
+  environment: "development"
+  log_level: "INFO"
+  # In-cluster Cockroach (services/cockroach), insecure for local kind.
+  # asyncpg plaintext — no `?sslmode=` (see settings.py note).
+  database_url: "cockroachdb+asyncpg://root@cockroachdb.microservices:26257/auth_db"

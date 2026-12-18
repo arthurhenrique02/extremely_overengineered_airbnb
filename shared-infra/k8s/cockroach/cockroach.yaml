@@ -1,0 +1,71 @@
+# Single-node insecure CockroachDB for local kind (PLANO §14: few replicas,
+# run only what's in use). NOT for production — prod uses the Cockroach operator
+# with TLS and multiple replicas. auth_db is created by the bring-up script.
+apiVersion: v1
+kind: Service
+metadata:
+  name: cockroachdb
+  namespace: microservices
+  labels:
+    app: cockroachdb
+spec:
+  type: ClusterIP
+  selector:
+    app: cockroachdb
+  ports:
+    - name: sql
+      port: 26257
+      targetPort: 26257
+    - name: http
+      port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: cockroachdb
+  namespace: microservices
+  labels:
+    app: cockroachdb
+spec:
+  serviceName: cockroachdb
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cockroachdb
+  template:
+    metadata:
+      labels:
+        app: cockroachdb
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: cockroachdb
+          image: cockroachdb/cockroach:latest
+          args:
+            - start-single-node
+            - --insecure
+            - --advertise-addr=cockroachdb.microservices
+          ports:
+            - name: sql
+              containerPort: 26257
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health?ready=1
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 5
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /cockroach/cockroach-data
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
