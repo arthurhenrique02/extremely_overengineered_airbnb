@@ -1,0 +1,22 @@
+{
+  "name": "bff",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Web BFF / token-handler (Bun + Hono). OAuth2 code+PKCE against the IdP; tokens server-side in Redis; browser gets only an opaque HttpOnly cookie. See docs/bff/adr/0001-bun-hono.md.",
+  "scripts": {
+    "dev": "bun run --watch src/index.ts",
+    "start": "bun run src/index.ts",
+    "test": "bun test",
+    "lint": "biome check ."
+  },
+  "dependencies": {
+    "hono": "^4.6.0",
+    "ioredis": "^5.4.0",
+    "openid-client": "^6.1.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.0",
+    "@types/bun": "^1.1.0"
+  }
+}
