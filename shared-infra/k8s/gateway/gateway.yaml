@@ -1,0 +1,28 @@
+# The edge Gateway: terminates TLS and accepts north-south traffic. Envoy
+# Gateway provisions an Envoy data-plane Service for this Gateway; in kind it is
+# reached via the NodePort mapped in kind-config.yaml (30080->8080, 30443->8443).
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  namespace: microservices
+spec:
+  gatewayClassName: eg
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: edge-tls # self-signed for local; created by the bring-up step
+      allowedRoutes:
+        namespaces:
+          from: Same
