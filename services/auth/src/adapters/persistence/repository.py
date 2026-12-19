@@ -5,16 +5,27 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from src.adapters.persistence.models._sqlalchemy.authorization_code import (
+    AuthorizationCodeModel,
+)
+from src.adapters.persistence.models._sqlalchemy.client import ClientModel
 from src.adapters.persistence.models._sqlalchemy.refresh_token import (
     RefreshTokenModel,
 )
 from src.adapters.persistence.models._sqlalchemy.user import UserModel
 from src.domain.exceptions import (
+    InvalidGrantError,
     UserAlreadyExistsError,
     UserNotFoundError,
 )
+from src.domain.models.authorization_code import AuthorizationCode
+from src.domain.models.client import Client
 from src.domain.models.refresh_token import RefreshToken
 from src.domain.models.user import User
+from src.domain.ports.oauth_ports import (
+    AuthorizationCodeRepositoryPort,
+    ClientRepositoryPort,
+)
 from src.domain.ports.token_ports import RefreshTokenRepositoryPort
 from src.domain.ports.user_ports import UserRepositoryPort
 
@@ -110,3 +121,44 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepositoryPort):
             .values(revoked=True)
         )
         await self.session.commit()
+
+
+class SqlAlchemyClientRepository(ClientRepositoryPort):
+    def __init__(self, session: AsyncSession):
+        self.session = session
+
+    async def get_by_client_id(self, client_id: str) -> Client | None:
+        model = await self.session.get(ClientModel, client_id)
+        return Client.model_validate(model) if model else None
+
+
+class SqlAlchemyAuthorizationCodeRepository(AuthorizationCodeRepositoryPort):
+    def __init__(self, session: AsyncSession):
+        self.session = session
+
+    async def add(self, code: AuthorizationCode) -> None:
+        self.session.add(
+            AuthorizationCodeModel(**code.model_dump(exclude={"created_at"}))
+        )
+        await self.session.flush()
+
+    async def get_by_code(self, code: str) -> AuthorizationCode | None:
+        model = await self.session.get(AuthorizationCodeModel, code)
+        return AuthorizationCode.model_validate(model) if model else None
+
+    async def mark_used(self, code: str) -> None:
+        # Single-use consumption is security-critical: race-safe conditional
+        # update (only an unused row flips), committed so it survives the
+        # request teardown even on the error path.
+        result = await self.session.execute(
+            update(AuthorizationCodeModel)
+            .where(
+                AuthorizationCodeModel.code == code,
+                AuthorizationCodeModel.used.is_(False),
+            )
+            .values(used=True)
+        )
+        await self.session.commit()
+        if result.rowcount == 0:
+            # Already consumed by a concurrent exchange — treat as replay.
+            raise InvalidGrantError("authorization code already used")

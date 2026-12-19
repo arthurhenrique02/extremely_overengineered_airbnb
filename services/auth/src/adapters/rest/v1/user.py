@@ -12,7 +12,6 @@ from src.domain.models.user import User
 from .DTOs.user import (
     RefreshRequest,
     TokenResponse,
-    UserAuthRequest,
     UserRegisterRequest,
     UserResponse,
 )
@@ -28,12 +27,6 @@ ServiceDep = Annotated[UserService, Depends(get_user_service)]
 async def register(body: UserRegisterRequest, service: ServiceDep) -> UserResponse:
     user = await service.register_user(**body.model_dump())
     return UserResponse.model_validate(user)
-
-
-@router.post("/auth/login", response_model=TokenResponse)
-async def login(body: UserAuthRequest, service: ServiceDep) -> TokenResponse:
-    pair = await service.login(str(body.email), body.password)
-    return TokenResponse(**pair.model_dump())
 
 
 @router.post("/auth/refresh", response_model=TokenResponse)

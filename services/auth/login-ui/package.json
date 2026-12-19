@@ -1,0 +1,12 @@
+{
+  "name": "auth-login-ui",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Auth-hosted static login page (A2, ADR-0010) + its Playwright E2E.",
+  "scripts": {
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0"
+  }
+}

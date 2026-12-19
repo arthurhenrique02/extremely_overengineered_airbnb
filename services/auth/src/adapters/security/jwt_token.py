@@ -87,6 +87,30 @@ class JwtTokenAdapter(TokenPort):
             headers={"kid": self.kid},
         )
 
+    def issue_id_token(
+        self,
+        subject: str,
+        audience: str,
+        nonce: str | None,
+        auth_time: int,
+        expires_in: int,
+    ) -> str:
+        now = datetime.now(UTC)
+        claims: dict[str, Any] = {
+            "sub": subject,
+            "iss": self.issuer,
+            "aud": audience,  # the client_id, not the API audience (ADR-0009)
+            "iat": now,
+            "exp": now + timedelta(seconds=expires_in),
+            "auth_time": auth_time,
+        }
+        if nonce is not None:
+            claims["nonce"] = nonce
+        return jwt.encode(
+            claims, self._private_key, algorithm=self.algorithm,
+            headers={"kid": self.kid},
+        )
+
     def decode(self, token: str, expected_type: str | None = None) -> dict[str, Any]:
         try:
             claims = jwt.decode(

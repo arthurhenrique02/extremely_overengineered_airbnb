@@ -28,6 +28,21 @@ class TokenPort(ABC):
         pass
 
     @abstractmethod
+    def issue_id_token(
+        self,
+        subject: str,
+        audience: str,
+        nonce: str | None,
+        auth_time: int,
+        expires_in: int,
+    ) -> str:
+        """Sign an OIDC ``id_token``.
+
+        Audience is the **client_id** (not the API audience) — see ADR-0009.
+        """
+        pass
+
+    @abstractmethod
     def decode(self, token: str, expected_type: str | None = None) -> dict[str, Any]:
         """Verify signature/exp/iss/aud and return claims.
 

@@ -25,11 +25,6 @@ class UserRegisterRequest(BaseModel):
     )
 
 
-class UserAuthRequest(BaseModel):
-    email: EmailStr = Field(..., description="User's email address")
-    password: str = Field(..., description="User's password")
-
-
 class RefreshRequest(BaseModel):
     refresh_token: str = Field(..., description="The refresh token to rotate")
 
@@ -39,6 +34,8 @@ class TokenResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int = Field(..., description="Access-token TTL in seconds")
+    # Present only on the OIDC authorization-code exchange (Slice B).
+    id_token: str | None = None
 
 
 class UserUpdateRequest(BaseModel):

@@ -4,8 +4,14 @@ from datetime import UTC, datetime
 from pydantic import UUID4
 
 from src.domain.exceptions import UserAlreadyExistsError, UserNotFoundError
+from src.domain.models.authorization_code import AuthorizationCode
+from src.domain.models.client import Client
 from src.domain.models.refresh_token import RefreshToken
 from src.domain.models.user import User
+from src.domain.ports.oauth_ports import (
+    AuthorizationCodeRepositoryPort,
+    ClientRepositoryPort,
+)
 from src.domain.ports.token_ports import RefreshTokenRepositoryPort
 from src.domain.ports.user_ports import UserRepositoryPort
 
@@ -83,3 +89,33 @@ class InMemoryRefreshTokenRepository(RefreshTokenRepositoryPort):
         for jti, token in self._tokens.items():
             if token.family_id == family_id:
                 self._tokens[jti] = token.model_copy(update={"revoked": True})
+
+
+class InMemoryClientRepository(ClientRepositoryPort):
+    """State-based fake of the (seeded) client registry."""
+
+    def __init__(self, clients: list[Client] | None = None):
+        self._clients: dict[str, Client] = {c.client_id: c for c in (clients or [])}
+
+    async def get_by_client_id(self, client_id: str) -> Client | None:
+        client = self._clients.get(client_id)
+        return client.model_copy(deep=True) if client else None
+
+
+class InMemoryAuthorizationCodeRepository(AuthorizationCodeRepositoryPort):
+    """State-based fake of the single-use authorization-code store."""
+
+    def __init__(self):
+        self._codes: dict[str, AuthorizationCode] = {}
+
+    async def add(self, code: AuthorizationCode) -> None:
+        self._codes[code.code] = code.model_copy(deep=True)
+
+    async def get_by_code(self, code: str) -> AuthorizationCode | None:
+        record = self._codes.get(code)
+        return record.model_copy(deep=True) if record else None
+
+    async def mark_used(self, code: str) -> None:
+        record = self._codes.get(code)
+        if record:
+            self._codes[code] = record.model_copy(update={"used": True})

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sign in</title>
+  </head>
+  <body>
+    <!--
+      Auth-hosted login page (A2, ADR-0010). Served by the auth service via
+      StaticFiles on auth's own origin — credentials are entered here, never in
+      apps/web. The OAuth2/OIDC flow params arrive in the query string; this
+      script carries them through the POST so a code can be minted.
+    -->
+    <main>
+      <h1>Sign in</h1>
+      <form id="login" method="post" action="/oauth2/authorize">
+        <input name="email" type="email" placeholder="email" required />
+        <input name="password" type="password" placeholder="password" required />
+        <button type="submit">Log in</button>
+      </form>
+    </main>
+    <script>
+      // Copy the authorize query params into hidden fields so the POST preserves
+      // client_id, redirect_uri, PKCE challenge, scope, state, nonce.
+      const CARRIED = [
+        "client_id",
+        "redirect_uri",
+        "scope",
+        "state",
+        "code_challenge",
+        "code_challenge_method",
+        "nonce",
+      ];
+      const params = new URLSearchParams(window.location.search);
+      const form = document.getElementById("login");
+      for (const key of CARRIED) {
+        const value = params.get(key);
+        if (value !== null) {
+          const input = document.createElement("input");
+          input.type = "hidden";
+          input.name = key;
+          input.value = value;
+          form.appendChild(input);
+        }
+      }
+    </script>
+  </body>
+</html>

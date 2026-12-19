@@ -1,5 +1,8 @@
 # Authorization
 
+> One of two contexts — see [`GLOSSARY-MAP.md`](./GLOSSARY-MAP.md). The other is
+> [Authentication / OIDC](./services/auth/GLOSSARY.md).
+
 The ReBAC/Zanzibar vocabulary shared by every service that asks SpiceDB "may this subject do
 this?" (the **PDP**) and every point that enforces the answer (a **PEP**). Introduced in Fase 1
 with the `user`/`account` model; reused unchanged as domain resources (`listing`, `booking`, …)

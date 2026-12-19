@@ -16,5 +16,9 @@ decision; supersede it with a new one.
 | [0005](0005-cockroachdb-sqlalchemy-alembic.md) | CockroachDB via async SQLAlchemy + Alembic | Accepted |
 | [0006](0006-argon2id-params.md) | Argon2id password hashing parameters | Accepted |
 | [0007](0007-test-strategy.md) | Test strategy (applies PLANO §12 to auth) | Accepted |
+| [0008](0008-static-client-registration.md) | Seeded (static) client registration, not dynamic | Accepted |
+| [0009](0009-id-token-audience-nonce.md) | id_token: audience separation + nonce | Accepted |
+| [0010](0010-auth-hosted-login-ui.md) | Auth-hosted static login UI (A2) | Accepted |
 
-Context for all of these: [../fase-0-plan.md](../fase-0-plan.md).
+Context: Slice A → [../fase-0-plan.md](../fase-0-plan.md); Slice B → [../slice-b-plan.md](../slice-b-plan.md).
+ADRs 0008–0010 belong to Slice B.

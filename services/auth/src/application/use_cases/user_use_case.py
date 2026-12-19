@@ -1,8 +1,9 @@
-from datetime import datetime, timedelta
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from pydantic import UUID4
 
+from src.application.use_cases._issuance import issue_token_pair
 from src.domain.exceptions import (
     InactiveUserError,
     InvalidCredentialsError,
@@ -11,7 +12,6 @@ from src.domain.exceptions import (
     UserAlreadyExistsError,
     UserNotFoundError,
 )
-from src.domain.models.refresh_token import RefreshToken
 from src.domain.models.token import TokenPair
 from src.domain.models.user import User
 from src.domain.ports.clock_port import ClockPort
@@ -135,10 +135,6 @@ class UserService(UserUseCasePort):
 
     # --- token flows (login / refresh) --------------------------------------
 
-    async def login(self, email: str, password: str) -> TokenPair:
-        user = await self.authenticate_user(email, password)
-        return await self._issue_pair(user.id)
-
     async def refresh(self, raw_refresh_token: str) -> TokenPair:
         claims = self.tokens.decode(raw_refresh_token, expected_type="refresh")
         jti = UUID(claims["jti"])
@@ -162,24 +158,12 @@ class UserService(UserUseCasePort):
     async def _issue_pair(
         self, user_id: UUID4, family_id: UUID | None = None
     ) -> TokenPair:
-        family_id = family_id or uuid4()
-        jti = uuid4()
-        now = self.clock.now()
-
-        await self.refresh_tokens.add(
-            RefreshToken(
-                jti=jti,
-                user_id=user_id,
-                family_id=family_id,
-                expires_at=now + timedelta(seconds=self.refresh_ttl),
-                created_at=now,
-            )
-        )
-
-        access = self.tokens.issue_access_token(str(user_id), self.access_ttl)
-        refresh = self.tokens.issue_refresh_token(
-            str(user_id), str(jti), str(family_id), self.refresh_ttl
-        )
-        return TokenPair(
-            access_token=access, refresh_token=refresh, expires_in=self.access_ttl
+        return await issue_token_pair(
+            self.tokens,
+            self.refresh_tokens,
+            self.clock,
+            user_id,
+            self.access_ttl,
+            self.refresh_ttl,
+            family_id=family_id,
         )
