@@ -6,6 +6,8 @@ Drives the whole dance headless: register -> /oauth2/authorize -> follow the
 redirect for the code -> /oauth2/token -> use the access token on /v1/users/me.
 """
 
+import asyncio
+
 import httpx
 import pytest
 
@@ -69,6 +71,36 @@ async def oauth_client(cockroach_url: str):
 def _code_from_location(location: str) -> str:
     query = httpx.URL(location).params
     return query["code"]
+
+
+async def _register_and_get_code(client) -> str:
+    """Register the user and run /authorize, returning a fresh single-use code."""
+    await client.post("/v1/auth/register", json=USER)
+    authorize = await client.post(
+        "/oauth2/authorize",
+        data={
+            "email": USER["email"],
+            "password": USER["password"],
+            "client_id": CLIENT_ID,
+            "redirect_uri": REDIRECT,
+            "code_challenge": CHALLENGE,
+            "code_challenge_method": "S256",
+        },
+    )
+    return _code_from_location(authorize.headers["location"])
+
+
+def _exchange_body(code: str, **overrides) -> dict:
+    body = {
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": REDIRECT,
+        "client_id": CLIENT_ID,
+        "client_secret": CLIENT_SECRET,
+        "code_verifier": VERIFIER,
+    }
+    body.update(overrides)
+    return body
 
 
 async def test_full_code_pkce_flow_yields_usable_access_token(oauth_client):
@@ -168,6 +200,39 @@ async def test_authorize_rejects_unknown_client(oauth_client):
     )
     assert resp.status_code == 400
     assert resp.json()["error"] == "invalid_request"
+
+
+async def test_concurrent_exchange_yields_exactly_one_issuance(oauth_client):
+    # Two concurrent exchanges of the SAME code race on the conditional
+    # single-use UPDATE; exactly one must win (200), the other 400 invalid_grant.
+    code = await _register_and_get_code(oauth_client)
+    body = _exchange_body(code)
+    r1, r2 = await asyncio.gather(
+        oauth_client.post("/oauth2/token", data=body),
+        oauth_client.post("/oauth2/token", data=body),
+    )
+    statuses = sorted([r1.status_code, r2.status_code])
+    assert statuses == [200, 400]
+    loser = r1 if r1.status_code == 400 else r2
+    assert loser.json()["error"] == "invalid_grant"
+
+
+async def test_token_wrong_client_secret_is_invalid_client(oauth_client):
+    code = await _register_and_get_code(oauth_client)
+    resp = await oauth_client.post(
+        "/oauth2/token", data=_exchange_body(code, client_secret="nope")
+    )
+    assert resp.status_code == 401
+    assert resp.json()["error"] == "invalid_client"
+
+
+async def test_token_unknown_code_is_invalid_grant(oauth_client):
+    await oauth_client.post("/v1/auth/register", json=USER)
+    resp = await oauth_client.post(
+        "/oauth2/token", data=_exchange_body("no-such-code")
+    )
+    assert resp.status_code == 400
+    assert resp.json()["error"] == "invalid_grant"
 
 
 async def test_wrong_verifier_rejected(oauth_client):
