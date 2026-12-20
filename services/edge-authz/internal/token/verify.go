@@ -101,7 +101,10 @@ func (k jwk) publicKey() (crypto.PublicKey, error) {
 		if err != nil {
 			return nil, fmt.Errorf("decode e: %w", err)
 		}
-		// e is big-endian; pad to 8 bytes for binary.BigEndian.Uint64.
+		if len(e) == 0 || len(e) > 8 {
+			return nil, fmt.Errorf("bad RSA exponent length %d", len(e))
+		}
+		// e is big-endian; right-align into 8 bytes for binary.BigEndian.Uint64.
 		eb := make([]byte, 8)
 		copy(eb[8-len(e):], e)
 		return &rsa.PublicKey{
