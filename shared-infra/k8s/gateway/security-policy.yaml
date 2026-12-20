@@ -1,0 +1,24 @@
+# Envoy ext_authz enforcement (Fase 1 Slice B ticket 08). Attaches an external
+# authorization check to the protected user-read route: before Envoy forwards,
+# it calls edge-authz over gRPC, and forwards only on an allow.
+#
+# SecurityPolicy is an Envoy Gateway extension (gateway.envoyproxy.io), not core
+# Gateway API — it is how the `eg` GatewayClass wires the ext_authz filter.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: users-extauthz
+  namespace: microservices
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: users-protected-route
+  extAuth:
+    # Fail closed: if edge-authz is unreachable or errors, deny. The edge must
+    # never forward an unauthorized request because the PEP is down.
+    failOpen: false
+    grpc:
+      backendRefs:
+        - name: edge-authz
+          port: 9191

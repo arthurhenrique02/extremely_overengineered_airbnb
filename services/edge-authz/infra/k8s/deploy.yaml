@@ -1,0 +1,75 @@
+# edge-authz: the Envoy ext_authz translator (ADR-0001). Envoy's SecurityPolicy
+# (shared-infra/k8s/gateway/security-policy.yaml) dials this Service over gRPC
+# before forwarding a protected request. It calls SpiceDB and validates the
+# access JWT against auth's JWKS.
+apiVersion: v1
+kind: Service
+metadata:
+  name: edge-authz
+  namespace: microservices
+  labels:
+    app: edge-authz
+spec:
+  type: ClusterIP
+  selector:
+    app: edge-authz
+  ports:
+    - name: grpc
+      port: 9191
+      targetPort: 9191
+      appProtocol: grpc # ext_authz is a gRPC service (HTTP/2)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: edge-authz
+  namespace: microservices
+  labels:
+    app: edge-authz
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: edge-authz
+  template:
+    metadata:
+      labels:
+        app: edge-authz
+    spec:
+      containers:
+        - name: edge-authz
+          # Built from services/edge-authz/Dockerfile and loaded into kind
+          # (`kind load docker-image edge-authz:dev`). Signed in CI (Fase 1 Slice C).
+          image: edge-authz:dev
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: EDGE_AUTHZ_LISTEN
+              value: ":9191"
+            - name: EDGE_AUTHZ_JWKS_URL
+              value: "http://auth-service.microservices:8000/.well-known/jwks.json"
+            - name: EDGE_AUTHZ_EXPECTED_ISS
+              value: "auth-service"
+            - name: EDGE_AUTHZ_EXPECTED_AUD
+              value: "airbnb-clients"
+            - name: EDGE_AUTHZ_SPICEDB_ADDR
+              value: "spicedb.microservices:50051"
+            - name: EDGE_AUTHZ_SPICEDB_INSECURE
+              value: "true"
+            - name: EDGE_AUTHZ_SPICEDB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: spicedb-secrets
+                  key: preshared_key
+          ports:
+            - name: grpc
+              containerPort: 9191
+          readinessProbe:
+            grpc:
+              port: 9191
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            grpc:
+              port: 9191
+            initialDelaySeconds: 5
+            periodSeconds: 10
