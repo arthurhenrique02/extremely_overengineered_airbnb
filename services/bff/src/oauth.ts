@@ -7,11 +7,35 @@ import type { Config } from "./config";
  * Discovery is done once at startup; the Configuration is reused per request.
  */
 export async function discover(config: Config): Promise<oidc.Configuration> {
-  return oidc.discovery(
-    new URL(config.issuer),
+  const issuer = new URL(config.issuer);
+  const isHttps = issuer.protocol === "https:";
+  // Plain-HTTP OIDC sends discovery, the token exchange and the client_secret in
+  // cleartext — only ever acceptable for local dev, and it must be opted into
+  // EXPLICITLY (BFF_ALLOW_INSECURE). Keying off the URL scheme alone would let a
+  // prod misconfig to an http:// issuer silently disable TLS; instead we fail
+  // closed and make insecure mode loud.
+  if (!isHttps && !config.allowInsecureHttp) {
+    throw new Error(
+      `refusing insecure issuer ${issuer.origin}: use an https issuer, ` +
+        "or set BFF_ALLOW_INSECURE=true for local dev",
+    );
+  }
+  const insecure = !isHttps && config.allowInsecureHttp;
+  if (insecure) {
+    console.warn(
+      `[bff] INSECURE: plain-HTTP OIDC to ${issuer.origin} ` +
+        "(BFF_ALLOW_INSECURE) — local dev only.",
+    );
+  }
+  const conf = await oidc.discovery(
+    issuer,
     config.clientId,
     config.clientSecret,
+    undefined,
+    insecure ? { execute: [oidc.allowInsecureRequests] } : undefined,
   );
+  if (insecure) oidc.allowInsecureRequests(conf);
+  return conf;
 }
 
 export interface AuthRedirect {

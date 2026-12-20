@@ -39,6 +39,25 @@ def test_adapter_issues_id_token_with_client_audience_and_nonce():
     assert claims["auth_time"] == 1000
 
 
+def test_id_token_iss_is_oidc_issuer_not_jwt_issuer():
+    # Regression: the id_token `iss` must equal the public OIDC discovery issuer
+    # URL, not the internal jwt_issuer. A mismatch makes openid-client reject the
+    # token with OAUTH_JWT_CLAIM_COMPARISON_FAILED (BFF 500 on /auth/callback).
+    adapter = JwtTokenAdapter(
+        algorithm="EdDSA",
+        issuer="auth-service",
+        oidc_issuer="http://localhost:8000",
+        audience=API_AUDIENCE,
+        kid="test",
+    )
+    id_token = adapter.issue_id_token(
+        subject=str(uuid4()), audience="bff", nonce=None, auth_time=1000, expires_in=900
+    )
+    access = adapter.issue_access_token(subject=str(uuid4()), expires_in=900)
+    assert _claims(id_token)["iss"] == "http://localhost:8000"
+    assert _claims(access)["iss"] == "auth-service"  # internal audience unchanged
+
+
 @pytest.fixture
 def service() -> OAuthService:
     hasher = Argon2PasswordHasher(time_cost=1, memory_cost=8192, parallelism=1)

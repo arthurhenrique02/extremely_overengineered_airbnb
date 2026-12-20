@@ -27,11 +27,16 @@ class JwtTokenAdapter(TokenPort):
         kid: str = "dev-key-1",
         private_key_pem: str = "",
         public_key_pem: str = "",
+        oidc_issuer: str = "",
     ):
         self.algorithm = algorithm
         self.issuer = issuer
         self.audience = audience
         self.kid = kid
+        # OIDC id_token `iss` must equal the public discovery issuer URL, which
+        # differs from `issuer` (the internal access/refresh audience). Fall back
+        # to `issuer` only if unset.
+        self.oidc_issuer = oidc_issuer or issuer
 
         if private_key_pem:
             self._private_key = serialization.load_pem_private_key(
@@ -98,7 +103,7 @@ class JwtTokenAdapter(TokenPort):
         now = datetime.now(UTC)
         claims: dict[str, Any] = {
             "sub": subject,
-            "iss": self.issuer,
+            "iss": self.oidc_issuer,  # must match OIDC discovery issuer, not jwt_issuer
             "aud": audience,  # the client_id, not the API audience (ADR-0009)
             "iat": now,
             "exp": now + timedelta(seconds=expires_in),

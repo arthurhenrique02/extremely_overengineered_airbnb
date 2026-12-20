@@ -10,6 +10,7 @@ export interface Config {
   appOrigin: string; // allowed Origin for CSRF checks
   redisUrl: string;
   cookieSecure: boolean;
+  allowInsecureHttp: boolean; // opt-in for plain-HTTP OIDC — local dev only
 }
 
 function required(name: string): string {
@@ -31,5 +32,6 @@ export function loadConfig(): Config {
     appOrigin: process.env.BFF_APP_ORIGIN ?? "http://localhost:5173",
     redisUrl: process.env.BFF_REDIS_URL ?? "redis://localhost:6379",
     cookieSecure: (process.env.BFF_COOKIE_SECURE ?? "false") === "true",
+    allowInsecureHttp: (process.env.BFF_ALLOW_INSECURE ?? "false") === "true",
   };
 }

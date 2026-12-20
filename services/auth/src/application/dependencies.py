@@ -43,6 +43,7 @@ def get_token_adapter() -> TokenPort:
         kid=s.jwt_kid,
         private_key_pem=s.jwt_private_key,
         public_key_pem=s.jwt_public_key,
+        oidc_issuer=s.oidc_issuer,
     )
 
 
