@@ -1,0 +1,86 @@
+# SpiceDB PDP for local kind (PLANO §6 ReBAC/Zanzibar; Fase 1 Slice B ticket 06).
+# In-memory datastore, single replica, a fixed preshared key — local only.
+# NOT for production: prod uses a persistent datastore (Cockroach/Postgres),
+# multiple replicas, a real secret-managed preshared key, and dispatch.
+#
+# edge-authz (services/edge-authz) is the only in-cluster client; it calls the
+# gRPC API (port 50051) with this preshared key.
+apiVersion: v1
+kind: Service
+metadata:
+  name: spicedb
+  namespace: microservices
+  labels:
+    app: spicedb
+spec:
+  type: ClusterIP
+  selector:
+    app: spicedb
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: 50051
+    - name: http
+      port: 8443
+      targetPort: 8443
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: spicedb-secrets
+  namespace: microservices
+  labels:
+    app: spicedb
+type: Opaque
+stringData:
+  # Local-dev throwaway preshared key, NOT a real secret: rotated to a
+  # Vault-managed value in prod (Fase 7). Must match edge-authz's
+  # EDGE_AUTHZ_SPICEDB_TOKEN.
+  preshared_key: "spicedb-local-dev-key"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spicedb
+  namespace: microservices
+  labels:
+    app: spicedb
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: spicedb
+  template:
+    metadata:
+      labels:
+        app: spicedb
+    spec:
+      containers:
+        - name: spicedb
+          image: authzed/spicedb:latest
+          args:
+            - serve
+            - --grpc-preshared-key=$(SPICEDB_GRPC_PRESHARED_KEY)
+            - --datastore-engine=memory
+          env:
+            - name: SPICEDB_GRPC_PRESHARED_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: spicedb-secrets
+                  key: preshared_key
+          ports:
+            - name: grpc
+              containerPort: 50051
+            - name: http
+              containerPort: 8443
+          readinessProbe:
+            grpc:
+              port: 50051
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            grpc:
+              port: 50051
+            initialDelaySeconds: 5
+            periodSeconds: 10
