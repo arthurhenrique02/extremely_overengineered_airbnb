@@ -1,0 +1,94 @@
+import { Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { Redis } from "ioredis";
+
+import { loadConfig } from "./config";
+import { issueCsrfToken, originAllowed, tokensMatch } from "./csrf";
+import { buildAuthRedirect, discover, exchangeCode } from "./oauth";
+import { RedisSessionStore } from "./redisSession";
+import type { SessionStore } from "./session";
+
+const config = loadConfig();
+const conf = await discover(config);
+const store: SessionStore = new RedisSessionStore(new Redis(config.redisUrl));
+
+const SID = "sid";
+const CSRF = "csrf";
+
+const app = new Hono();
+
+function sessionCookieOpts() {
+  return {
+    httpOnly: true,
+    secure: config.cookieSecure,
+    sameSite: "Lax" as const,
+    path: "/",
+  };
+}
+
+// Kick off login: stash the PKCE/state/nonce server-side, redirect to the IdP.
+app.get("/login", async (c) => {
+  const { url, verifier, state, nonce } = await buildAuthRedirect(conf, config);
+  await store.putAuthRequest(state, { verifier, nonce, redirectAfter: config.appUrl });
+  return c.redirect(url);
+});
+
+// IdP redirect target: exchange the code, open a server-side session, set the
+// opaque cookie. The browser never sees a token.
+app.get("/auth/callback", async (c) => {
+  const state = c.req.query("state");
+  if (!state) return c.text("missing state", 400);
+  const authReq = await store.takeAuthRequest(state);
+  if (!authReq) return c.text("unknown or expired state", 400);
+
+  const tokens = await exchangeCode(conf, new URL(c.req.url), {
+    verifier: authReq.verifier,
+    nonce: authReq.nonce,
+    state,
+  });
+  const sid = await store.createSession(tokens);
+
+  setCookie(c, SID, sid, sessionCookieOpts());
+  // Double-submit CSRF token: readable by the SPA, echoed back on writes.
+  setCookie(c, CSRF, issueCsrfToken(), {
+    secure: config.cookieSecure,
+    sameSite: "Lax",
+    path: "/",
+  });
+  return c.redirect(authReq.redirectAfter);
+});
+
+// Proxy the user's profile using the server-side access token.
+app.get("/api/me", async (c) => {
+  const sid = getCookie(c, SID);
+  const session = sid ? await store.getSession(sid) : null;
+  if (!session) return c.json({ error: "not authenticated" }, 401);
+
+  const res = await fetch(`${config.authApiBase}/v1/users/me`, {
+    headers: { Authorization: `Bearer ${session.accessToken}` },
+  });
+  return c.json(await res.json(), res.status as 200);
+});
+
+// CSRF-protected logout: destroy the server-side session, clear cookies.
+app.post("/logout", async (c) => {
+  const cookieToken = getCookie(c, CSRF) ?? "";
+  const headerToken = c.req.header("x-csrf-token") ?? "";
+  const okOrigin = originAllowed(
+    c.req.header("origin") ?? null,
+    c.req.header("referer") ?? null,
+    config.appOrigin,
+  );
+  if (!okOrigin || !tokensMatch(cookieToken, headerToken)) {
+    return c.json({ error: "csrf check failed" }, 403);
+  }
+  const sid = getCookie(c, SID);
+  if (sid) await store.destroySession(sid);
+  deleteCookie(c, SID, { path: "/" });
+  deleteCookie(c, CSRF, { path: "/" });
+  return c.body(null, 204);
+});
+
+app.get("/health", (c) => c.text("ok"));
+
+export default { port: config.port, fetch: app.fetch };

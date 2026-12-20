@@ -83,6 +83,21 @@ spec:
                 configMapKeyRef:
                   name: auth-service-config
                   key: database_url
+            - name: AUTH_BFF_CLIENT_I
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-service-config
+                  key: bff_client_id
+            - name: AUTH_BFF_REDIRECT_URIS
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-service-config
+                  key: bff_redirect_uris
+            - name: AUTH_BFF_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: auth-service-secrets
+                  key: bff_client_secret
           # Check if the service is alive
           livenessProbe:
             httpGet:

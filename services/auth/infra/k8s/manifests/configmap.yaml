@@ -12,3 +12,7 @@ data:
   # In-cluster Cockroach (services/cockroach), insecure for local kind.
   # asyncpg plaintext — no `?sslmode=` (see settings.py note).
   database_url: "cockroachdb+asyncpg://root@cockroachdb.microservices:26257/auth_db"
+  # Seeded confidential BFF client (ADR-0008). Secret lives in the Secret below;
+  # it MUST match the BFF's BFF_CLIENT_SECRET for the token exchange.
+  bff_client_id: "bff"
+  bff_redirect_uris: '["http://localhost:3000/auth/callback"]'
