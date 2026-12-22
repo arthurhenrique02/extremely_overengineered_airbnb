@@ -1,0 +1,99 @@
+# BFF (token-handler) in kind. Reached by the browser only through the edge
+# Gateway (/api, /login, /logout, /auth -> here), so cookie + CSRF stay on one
+# origin (https://auth.airbnb.local:8443). See docs/fase-1-kind-bringup.md.
+#
+# The single OIDC issuer is the EXTERNAL gateway host, which must resolve both:
+#  - in the browser  -> /etc/hosts: 127.0.0.1 auth.airbnb.local
+#  - in this pod     -> hostAliases (ip filled by the bring-up script from the
+#    Envoy data-plane Service ClusterIP), so discovery + the id_token `iss` match.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bff-config
+  namespace: microservices
+  labels:
+    app: bff
+data:
+  PORT: "3000"
+  # Issuer == auth's AUTH_OIDC_ISSUER == what the browser hits. All three equal,
+  # or openid-client rejects the id_token (iss mismatch).
+  BFF_ISSUER: "https://auth.airbnb.local:8443"
+  BFF_AUTH_API_BASE: "https://auth.airbnb.local:8443"
+  BFF_CLIENT_ID: "bff"
+  BFF_REDIRECT_URI: "https://auth.airbnb.local:8443/auth/callback"
+  BFF_APP_URL: "https://auth.airbnb.local:8443/"
+  BFF_APP_ORIGIN: "https://auth.airbnb.local:8443"
+  BFF_REDIS_URL: "redis://redis.microservices:6379"
+  BFF_COOKIE_SECURE: "true" # served over the gateway's HTTPS
+  BFF_ALLOW_INSECURE: "false" # issuer is https now
+  # Dev-only: the gateway serves a self-signed cert, which Node won't trust.
+  # Mount the CA via NODE_EXTRA_CA_CERTS in prod; locally we skip verification.
+  NODE_TLS_REJECT_UNAUTHORIZED: "0"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: bff-secrets
+  namespace: microservices
+  labels:
+    app: bff
+type: Opaque
+stringData:
+  # Local-dev throwaway, NOT a real secret (rotated via Vault in prod, Fase 7).
+  # MUST match auth's bff_client_secret.
+  BFF_CLIENT_SECRET: "bff-super-secret"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bff
+  namespace: microservices
+  labels:
+    app: bff
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: bff
+  template:
+    metadata:
+      labels:
+        app: bff
+    spec:
+      # The bring-up script patches hostAliases so auth.airbnb.local resolves
+      # in-cluster to the Envoy data-plane Service (same host the browser uses).
+      containers:
+        - name: bff
+          image: bff:dev
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: bff-config
+            - secretRef:
+                name: bff-secrets
+          ports:
+            - name: http
+              containerPort: 3000
+          # TCP, not GET /api/me: that returns 401 when unauthenticated, which a
+          # GET probe would read as not-ready. Liveness of the process is enough.
+          readinessProbe:
+            tcpSocket:
+              port: 3000
+            initialDelaySeconds: 3
+            periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bff
+  namespace: microservices
+  labels:
+    app: bff
+spec:
+  type: ClusterIP
+  selector:
+    app: bff
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000

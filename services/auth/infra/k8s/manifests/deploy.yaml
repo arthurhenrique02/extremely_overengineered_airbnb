@@ -83,7 +83,12 @@ spec:
                 configMapKeyRef:
                   name: auth-service-config
                   key: database_url
-            - name: AUTH_BFF_CLIENT_I
+            - name: AUTH_OIDC_ISSUER
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-service-config
+                  key: oidc_issuer
+            - name: AUTH_BFF_CLIENT_ID
               valueFrom:
                 configMapKeyRef:
                   name: auth-service-config
