@@ -138,3 +138,13 @@ for the full user-read demo.
 ```bash
 kind delete cluster --name airbnb
 ```
+
+## See also
+
+- [`fase-1-kind-troubleshooting.md`](fase-1-kind-troubleshooting.md) — symptom →
+  cause → fix for the gotchas (no-LB/NodePort, kube-context trap, `redirect_uri
+  not registered`, OIDC issuer, in-cluster reachability).
+- [`edge/adr/0001-nodeport-edge-for-kind.md`](edge/adr/0001-nodeport-edge-for-kind.md)
+  — why NodePort, not a LoadBalancer.
+- [`edge/adr/0002-single-oidc-issuer-across-kind-boundary.md`](edge/adr/0002-single-oidc-issuer-across-kind-boundary.md)
+  — the single-issuer-host design.
