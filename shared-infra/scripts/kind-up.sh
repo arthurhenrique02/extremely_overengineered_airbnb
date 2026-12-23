@@ -68,7 +68,11 @@ else
 fi
 
 echo "==> gateway + base routes"
-k apply -f shared-infra/k8s/gateway/gatewayclass.yaml \
+# envoyproxy-kind.yaml pins the data-plane Service to NodePort 30080/30443 (kind
+# has no LoadBalancer). The GatewayClass references it via parametersRef, so it
+# MUST be applied or the Gateway provisions a LoadBalancer that stays pending.
+k apply -f shared-infra/k8s/gateway/envoyproxy-kind.yaml \
+  -f shared-infra/k8s/gateway/gatewayclass.yaml \
   -f shared-infra/k8s/gateway/gateway.yaml \
   -f shared-infra/k8s/gateway/httproute-auth.yaml \
   -f shared-infra/k8s/gateway/httproute-users.yaml

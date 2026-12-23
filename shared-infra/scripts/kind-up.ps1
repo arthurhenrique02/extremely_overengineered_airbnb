@@ -21,7 +21,16 @@ $KubeCtx = "kind-$Cluster"
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 Set-Location $Root
 
-function Kubectl { kubectl --context $KubeCtx @args }
+# ".exe" is required: PowerShell names are case-insensitive and functions win over
+# executables, so a bare "kubectl" here would call this function recursively.
+function Kubectl { kubectl.exe --context $KubeCtx @args }
+
+# openssl is often not on PATH on Windows; fall back to the one Git ships.
+if (-not (Get-Command openssl -ErrorAction SilentlyContinue)) {
+  $gitSsl = Join-Path $env:ProgramFiles "Git\usr\bin"
+  if (-not (Test-Path (Join-Path $gitSsl "openssl.exe"))) { throw "openssl not found: install it or add it to PATH." }
+  $env:Path += ";$gitSsl"
+}
 
 Write-Host "==> kind cluster '$Cluster'"
 if ((kind get clusters) -notcontains $Cluster) {
@@ -43,7 +52,8 @@ Write-Host "==> CockroachDB (single-node, insecure)"
 Kubectl apply -f shared-infra/k8s/cockroach/cockroach.yaml
 Kubectl -n $Ns rollout status statefulset/cockroachdb --timeout=180s
 Write-Host "==> create auth_db"
-Kubectl -n $Ns exec cockroachdb-0 -- cockroach sql --insecure -e 'CREATE DATABASE IF NOT EXISTS auth_db'
+# Quote '--': PowerShell drops a bare -- when calling a function.
+Kubectl -n $Ns exec cockroachdb-0 '--' cockroach sql --insecure -e 'CREATE DATABASE IF NOT EXISTS auth_db'
 
 Write-Host "==> build + load auth image (auth-service:dev)"
 docker build -t auth-service:dev -f services/auth/infra/docker/Dockerfile services/auth
@@ -60,7 +70,7 @@ helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm `
 Kubectl -n envoy-gateway-system rollout status deploy/envoy-gateway --timeout=180s
 
 Write-Host "==> edge TLS (self-signed; CN must be the issuer host)"
-if (-not (Kubectl -n $Ns get secret edge-tls -o name 2>$null)) {
+if (-not (Kubectl -n $Ns get secret edge-tls -o name --ignore-not-found)) {
   $tmp = New-TemporaryFile
   openssl req -x509 -newkey rsa:2048 -nodes -days 365 `
     -subj "/CN=auth.airbnb.local" -addext "subjectAltName=DNS:auth.airbnb.local" `
@@ -70,7 +80,11 @@ if (-not (Kubectl -n $Ns get secret edge-tls -o name 2>$null)) {
 } else { Write-Host "    edge-tls already exists" }
 
 Write-Host "==> gateway + base routes"
-Kubectl apply -f shared-infra/k8s/gateway/gatewayclass.yaml `
+# envoyproxy-kind.yaml pins the data-plane Service to NodePort 30080/30443 (kind
+# has no LoadBalancer). The GatewayClass references it via parametersRef, so it
+# MUST be applied or the Gateway provisions a LoadBalancer that stays pending.
+Kubectl apply -f shared-infra/k8s/gateway/envoyproxy-kind.yaml `
+  -f shared-infra/k8s/gateway/gatewayclass.yaml `
   -f shared-infra/k8s/gateway/gateway.yaml `
   -f shared-infra/k8s/gateway/httproute-auth.yaml `
   -f shared-infra/k8s/gateway/httproute-users.yaml
@@ -124,7 +138,11 @@ if ($ClientLocal) {
   $gwIP = Kubectl get svc -n envoy-gateway-system -l $sel -o "jsonpath=$jp"
   if (-not $gwIP) { throw "could not find the Envoy data-plane Service ClusterIP" }
   $patch = @{ spec = @{ template = @{ spec = @{ hostAliases = @(@{ ip = $gwIP; hostnames = @("auth.airbnb.local") }) } } } } | ConvertTo-Json -Depth 10 -Compress
-  Kubectl -n $Ns patch deploy bff --type merge -p $patch
+  # Patch via file: Windows PowerShell 5.1 strips double quotes from native args.
+  $patchFile = New-TemporaryFile
+  [IO.File]::WriteAllText($patchFile.FullName, $patch)
+  Kubectl -n $Ns patch deploy bff --type merge --patch-file $patchFile.FullName
+  Remove-Item $patchFile -ErrorAction SilentlyContinue
   Kubectl -n $Ns rollout status deploy/bff --timeout=120s
   Kubectl -n $Ns rollout status deploy/web --timeout=120s
 }
