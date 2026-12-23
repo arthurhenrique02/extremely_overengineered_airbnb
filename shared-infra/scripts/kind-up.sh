@@ -49,8 +49,10 @@ k apply -k services/auth/infra/k8s/overlays/kind
 k -n "$NS" rollout status deploy/auth-service --timeout=180s
 
 echo "==> Envoy Gateway (controller + Gateway API CRDs)"
+# helm uses the CURRENT kubecontext, not kubectl's -- pin it too, or an active
+# AWS/EKS context would get the controller + CRDs installed into it.
 helm upgrade --install eg oci://docker.io/envoyproxy/gateway-helm \
-  --version v1.2.0 -n envoy-gateway-system --create-namespace
+  --version v1.2.0 --kube-context "$CTX" -n envoy-gateway-system --create-namespace
 k -n envoy-gateway-system rollout status deploy/envoy-gateway --timeout=180s
 
 echo "==> edge TLS (self-signed; CN must be the issuer host)"
