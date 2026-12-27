@@ -1,0 +1,6 @@
+# The default linters (govet, staticcheck, errcheck, ...) plus formatting.
+version: "2"
+run:
+  build-tags: [integration] # lint the Docker-gated tests too
+formatters:
+  enable: [gofmt]

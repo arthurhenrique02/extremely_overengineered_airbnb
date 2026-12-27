@@ -41,20 +41,13 @@ network, Docker, or the gRPC stack. The transport/SpiceDB layers are thin.
 ## Test
 
 ```bash
-# Offline unit tests (no deps beyond stdlib):
-go test ./internal/token/... ./internal/authz/...
-
-# Full build + integration (needs network for modules, Docker for SpiceDB):
-go mod tidy          # resolve grpc / go-control-plane / authzed-go + go.sum
-go build ./...
-go test -tags integration ./internal/spicedb/...
+golangci-lint run                  # gofmt, vet, staticcheck, errcheck, ...
+go test ./...                      # unit tests, no Docker
+go test -tags integration ./...    # plus a real SpiceDB via Testcontainers
 ```
 
-> **Sandbox note:** grpc / go-control-plane / authzed-go / testcontainers are not
-> in the local module cache, so `internal/spicedb`, `internal/server`,
-> `cmd/edge-authz`, and the integration test are **authored but not built here**.
-> `go mod tidy` must be run (CI, or locally with network) to produce `go.sum`
-> before `go build ./...`.
+Telemetry is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. See
+[`docs/fase-1-observability.md`](../../docs/fase-1-observability.md).
 
 ## Config (`EDGE_AUTHZ_*`)
 

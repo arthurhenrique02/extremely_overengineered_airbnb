@@ -1,6 +1,5 @@
 // Package spicedb is the real authz.Checker: it calls SpiceDB's
-// PermissionsService/CheckPermission over gRPC. Build-gated in the sandbox
-// (authzed-go + grpc are not in the module cache); exercised via the
+// PermissionsService/CheckPermission over gRPC. Exercised via the
 // Testcontainers integration test and in-cluster.
 package spicedb
 
@@ -11,6 +10,7 @@ import (
 	v1 "github.com/authzed/authzed-go/proto/authzed/api/v1"
 	"github.com/authzed/authzed-go/v1"
 	"github.com/authzed/grpcutil"
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
@@ -25,7 +25,7 @@ type Client struct {
 // New dials SpiceDB with the preshared key. insecureConn uses plaintext gRPC +
 // a bearer-over-insecure token (local kind only); production uses TLS.
 func New(addr, token string, insecureConn bool) (*Client, error) {
-	var opts []grpc.DialOption
+	opts := []grpc.DialOption{grpc.WithStatsHandler(otelgrpc.NewClientHandler())}
 	if insecureConn {
 		opts = append(opts,
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
