@@ -9,6 +9,8 @@ metadata:
 data:
   environment: "development"
   log_level: "INFO"
+  # Traces + metrics over OTLP/HTTP to the collector; empty turns them off.
+  otlp_endpoint: "http://alloy.observability:4318"
   # In-cluster Cockroach (services/cockroach), insecure for local kind.
   # asyncpg plaintext — no `?sslmode=` (see settings.py note).
   database_url: "cockroachdb+asyncpg://root@cockroachdb.microservices:26257/auth_db"

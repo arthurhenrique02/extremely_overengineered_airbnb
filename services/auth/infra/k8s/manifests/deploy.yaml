@@ -78,6 +78,15 @@ spec:
                 configMapKeyRef:
                   name: auth-service-config
                   key: log_level
+            - name: OTEL_SERVICE_NAME
+              value: auth-service
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: auth-service-config
+                  key: otlp_endpoint
+            - name: OTEL_METRIC_EXPORT_INTERVAL
+              value: "15000" # ms; the default minute is slow for a dashboard
             - name: AUTH_DATABASE_URL
               valueFrom:
                 configMapKeyRef:

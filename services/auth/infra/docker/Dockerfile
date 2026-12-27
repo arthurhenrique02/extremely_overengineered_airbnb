@@ -1,4 +1,4 @@
-FROM python:3.13.11-slim-bookworm AS builder
+FROM python:3.13.18-slim-bookworm AS builder
 
 RUN apt-get update && apt-get install --no-install-recommends -y \
     build-essential \
@@ -18,7 +18,10 @@ COPY pyproject.toml uv.lock ./
 
 RUN uv sync --no-cache --locked --no-dev
 
-FROM python:3.13.11-slim-bookworm AS runtime
+FROM python:3.13.18-slim-bookworm AS runtime
+
+# Not needed at runtime, and the libraries pip bundles carry known CVEs.
+RUN pip uninstall --yes pip
 
 WORKDIR /app
 
