@@ -1,0 +1,90 @@
+# Path-based CI for edge-authz. Same shape as auth-ci.yml (Fase 1 ticket 12).
+name: edge-authz-ci
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "services/edge-authz/**"
+      - ".github/workflows/edge-authz-ci.yml"
+  pull_request:
+    paths:
+      - "services/edge-authz/**"
+      - ".github/workflows/edge-authz-ci.yml"
+
+# Least privilege; id-token:write is required for Cosign keyless (OIDC).
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/edge-authz
+
+defaults:
+  run:
+    working-directory: services/edge-authz
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: services/edge-authz/go.mod
+          cache-dependency-path: services/edge-authz/go.sum
+      - name: Lint (golangci-lint, gofmt included)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
+          working-directory: services/edge-authz
+      - name: Test (unit + integration via Testcontainers)
+        # ubuntu-latest has Docker, so Testcontainers can start SpiceDB.
+        run: go test -tags integration ./...
+
+  build-scan-sign:
+    # Build + push + sign only land images from main; PRs stop after lint-test.
+    needs: lint-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # Cosign keyless (Sigstore OIDC)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: services/edge-authz
+          file: services/edge-authz/Dockerfile
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+
+      - name: Trivy scan (fail on CRITICAL/HIGH)
+        # The old trivy-action@v0.33.1 hardcodes Trivy v0.65.0, whose release
+        # assets were deleted upstream (404), so the install step exited 1.
+        # Action pinned by commit SHA: tags are mutable. Trivy pinned explicitly.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign image (keyless)
+        # Keyless: identity bound to the GitHub OIDC token, no stored key.
+        run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"

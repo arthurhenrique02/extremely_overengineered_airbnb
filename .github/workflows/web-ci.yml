@@ -1,0 +1,91 @@
+# Path-based CI for the web client. Same shape as auth-ci.yml (Fase 1 ticket 12).
+# Playwright is not run here: it needs a browser and the whole stack up. The gate
+# is lint plus a build that typechecks.
+name: web-ci
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/web/**"
+      - ".github/workflows/web-ci.yml"
+  pull_request:
+    paths:
+      - "apps/web/**"
+      - ".github/workflows/web-ci.yml"
+
+# Least privilege; id-token:write is required for Cosign keyless (OIDC).
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/web
+
+defaults:
+  run:
+    working-directory: apps/web
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22 # same as the Dockerfile
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install deps
+        run: npm ci
+      - name: Lint (biome)
+        run: npm run lint
+      - name: Typecheck + build
+        run: npm run build
+
+  build-scan-sign:
+    # Build + push + sign only land images from main; PRs stop after lint-test.
+    needs: lint-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # Cosign keyless (Sigstore OIDC)
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: apps/web
+          file: apps/web/infra/docker/Dockerfile
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+
+      - name: Trivy scan (fail on CRITICAL/HIGH)
+        # The old trivy-action@v0.33.1 hardcodes Trivy v0.65.0, whose release
+        # assets were deleted upstream (404), so the install step exited 1.
+        # Action pinned by commit SHA: tags are mutable. Trivy pinned explicitly.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.76.2
+          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Sign image (keyless)
+        # Keyless: identity bound to the GitHub OIDC token, no stored key.
+        run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
