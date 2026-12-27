@@ -15,25 +15,33 @@ from src.application.settings import Settings, get_settings
 async def _seed_bff_client(db: DatabaseConfig, settings: Settings) -> None:
     """Upsert the seeded confidential BFF client (ADR-0008) if configured.
 
-    No-op when no secret is set (don't seed a half-formed client) or the client
-    already exists. Runs after migrations have created the tables.
+    No-op when no secret is set (don't seed a half-formed client). If the client
+    already exists, its config-driven fields (redirect_uris, allowed_scopes) are
+    updated so ConfigMap/env changes take effect on restart; the secret hash is
+    left as-is (not re-hashed every boot). Runs after migrations.
     """
     if not settings.bff_client_secret:
         return
     async for session in db.get_session():
-        if await session.get(ClientModel, settings.bff_client_id):
-            return
-        session.add(
-            ClientModel(
-                client_id=settings.bff_client_id,
-                is_confidential=True,
-                redirect_uris=settings.bff_redirect_uris,
-                allowed_scopes=["openid"],
-                client_secret_hash=get_hasher().hash_password(
-                    settings.bff_client_secret
-                ),
+        existing = await session.get(ClientModel, settings.bff_client_id)
+        if existing:
+            # Keep config-driven fields in sync. Previously this returned early,
+            # so a changed redirect_uris never reached the stored row and the BFF
+            # hit "redirect_uri not registered" after a config change.
+            existing.redirect_uris = settings.bff_redirect_uris
+            existing.allowed_scopes = ["openid"]
+        else:
+            session.add(
+                ClientModel(
+                    client_id=settings.bff_client_id,
+                    is_confidential=True,
+                    redirect_uris=settings.bff_redirect_uris,
+                    allowed_scopes=["openid"],
+                    client_secret_hash=get_hasher().hash_password(
+                        settings.bff_client_secret
+                    ),
+                )
             )
-        )
         await session.commit()
         return
 

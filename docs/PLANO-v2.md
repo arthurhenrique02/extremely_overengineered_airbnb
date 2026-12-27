@@ -226,6 +226,48 @@ Duas metades, nunca colapsadas num ponto só (defense-in-depth / Zero Trust):
   responde `check(...)`. Tuplas sincronizadas por **eventos Kafka** (`listing.created` → grava tupla
   `owner`). **Caveats** (condições) cobrem ABAC (hora/país/`is_verified`) sem precisar de OPA.
 
+### 6.1. Provisionamento de tuplas (quem escreve relações no SpiceDB)
+
+> Decisão registada em [`docs/edge/adr/0003-event-driven-tuple-provisioning.md`](edge/adr/0003-event-driven-tuple-provisioning.md).
+
+O SpiceDB não infere nada: uma permissão só existe se a **tupla** existir. Logo é preciso definir
+**quem escreve a tupla e quando** — e a regra vale para toda permissão futura (criar casa p/ alugar,
+reservar, ver a home, admin), não só "dono da própria conta".
+
+**Regra (alvo):** nenhum serviço de domínio escreve no SpiceDB diretamente.
+
+1. O serviço dono do recurso grava, **na mesma transação Cockroach**, a linha de domínio **+ um evento
+   no outbox** (`auth_service` → `user.registered`; depois `listing.created`, `booking.confirmed`, …).
+   Evita *dual-write* (§8 Outbox).
+2. **Debezium (CDC)** lê o outbox e publica no **Kafka** (Strimzi/KRaft).
+3. Um **consumer de sincronização de tuplas** (não o `auth_service`, não o PEP `edge-authz` — que
+   permanece **read-only**) consome os eventos e escreve as relações via `WriteRelationships(TOUCH)` —
+   **idempotente** (criar-ou-no-op; replay seguro). Um único escritor para **todas** as tuplas.
+4. Entrega **at-least-once** → consumer **idempotente** (dedup por `event_id`/`aggregate_id` + `TOUCH`).
+
+Para a conta própria: `user.registered` → `account:{user_id}#owner@user:{user_id}`. Como `view` e
+`edit` resolvem por `owner`, essa única tupla já dá ao utilizador ver/editar o próprio perfil. Ver
+**outros** perfis, admin, `follow` etc. são políticas ainda **não modeladas** — modeladas quando o
+recurso/relacionamento existir (mesmo mecanismo event-driven).
+
+**Falha na escrita (o utilizador *precisa* da permissão):** como o outbox torna o evento durável, ele
+não se perde. Ordem de recuperação: **retry/backoff** → **DLQ com alerta** (não é cemitério: "conta
+sem tupla de dono" é incidente, O11y) → **redrive automático** quando o SpiceDB recupera (seguro por
+ser `TOUCH`) → **sweep de reconciliação** periódico (diff contas×tuplas, `TOUCH` o que faltar) como
+backstop. Aceita-se uma **janela curta e monitorizada** de "conta existe, ainda não autorizada".
+**`edge-authz` nunca ganha credencial de escrita**; só o consumer de sincronização escreve.
+
+**Estado atual (Fase 1 — nada disto construído):** o `auth_service` continua **síncrono e sem
+conhecer SpiceDB**. Esta secção **documenta o alvo**; a escrita event-driven é **trabalho futuro,
+para quando o Kafka for implementado** (fase a definir, ver ticket `fase-1/15`). Utilizadores já
+existentes são cobertos por um **backfill manual, uma única vez** (Job idempotente em
+`shared-infra/k8s/authz/backfill-ownership-job.yaml`) — explicitamente **fora do workflow**, não uma
+ferramenta operacional.
+
+**A planear (quando o Kafka entrar):** nome/casa concretos do consumer de sincronização; o **tópico
+de DLQ** e o **job de redrive**; a periodicidade do sweep de reconciliação; o modelo de permissões
+cross-user/admin/`follow`.
+
 Camadas (vários **PEP**, um **PDP**):
 
 | Camada | Papel | Ferramenta | Termo |

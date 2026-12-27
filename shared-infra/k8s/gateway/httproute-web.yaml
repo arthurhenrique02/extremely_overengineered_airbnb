@@ -1,0 +1,19 @@
+# web catch-all (Fase 1 opt A). Lowest-precedence route: the SPA serves "/" and
+# any path not claimed by a longer prefix (auth, bff, users). Gateway API routes
+# the most specific prefix first, so this only catches the app's own routes.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web-route
+  namespace: microservices
+spec:
+  parentRefs:
+    - name: edge
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: web
+          port: 80

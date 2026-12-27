@@ -1,0 +1,122 @@
+# ONE-TIME MANUAL BACKFILL — run once, not part of any workflow.
+#
+# Why this exists: SpiceDB only grants a permission if the tuple exists, and the
+# ownership tuple for a user's own account is meant to be written automatically
+# by an event-driven path (auth outbox -> Debezium CDC -> Kafka -> tuple-sync
+# consumer -> WriteRelationships TOUCH). That path is NOT built yet (see
+# docs/edge/adr/0003-event-driven-tuple-provisioning.md and PLANO-v2 §6.1).
+#
+# So users created BEFORE that path exists have no owner tuple and are denied on
+# their own account. This Job backfills them, once. It is a migration, NOT an
+# operational tool — once the event-driven write lands, this file is dead weight
+# (keep for the record or delete).
+#
+# It is idempotent: it looks up the user's UUID by email in Cockroach, then
+# `zed relationship touch` (create-or-no-op) the tuple. Safe to re-run.
+#
+# Edit BACKFILL_EMAIL below for a different user. Run with:
+#   kubectl --context kind-airbnb apply -f shared-infra/k8s/authz/backfill-ownership-job.yaml
+#   kubectl --context kind-airbnb -n microservices logs job/spicedb-backfill-ownership -f
+# Re-run after editing: delete first (`kubectl ... delete job spicedb-backfill-ownership`).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: spicedb-backfill-ownership
+  namespace: microservices
+  labels:
+    app: spicedb
+data:
+  BACKFILL_EMAIL: "arthur.henrique@example.com"
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: spicedb-backfill-ownership
+  namespace: microservices
+  labels:
+    app: spicedb
+spec:
+  backoffLimit: 2
+  # ttl keeps the finished pod around a while so its logs are inspectable.
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: spicedb
+    spec:
+      # Never (not OnFailure): a failed attempt leaves its pod behind instead of
+      # restarting in place and destroying the log — essential for debugging.
+      restartPolicy: Never
+      # Step 1: resolve the user's UUID from Cockroach by email, write it to a
+      # shared file. Fails the Job (exit 1) if the email matches no row, so we
+      # never touch a tuple for a non-existent / mistyped user.
+      initContainers:
+        - name: resolve-uuid
+          image: cockroachdb/cockroach:latest
+          env:
+            - name: BACKFILL_EMAIL
+              valueFrom:
+                configMapKeyRef:
+                  name: spicedb-backfill-ownership
+                  key: BACKFILL_EMAIL
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              # --format=tsv + --set=echo=false keeps only the value; tail -n+2
+              # drops the column header. Insecure local-kind Cockroach, root user.
+              UUID="$(
+                cockroach sql \
+                  --url 'postgresql://root@cockroachdb.microservices:26257/auth_db?sslmode=disable' \
+                  --format=tsv \
+                  -e "SELECT id FROM users WHERE email = '${BACKFILL_EMAIL}';" \
+                | tail -n +2 | tr -d '[:space:]'
+              )"
+              if [ -z "$UUID" ]; then
+                echo "ERROR: no user found for email=${BACKFILL_EMAIL}" >&2
+                exit 1
+              fi
+              echo "resolved ${BACKFILL_EMAIL} -> ${UUID}"
+              printf '%s' "$UUID" > /shared/uuid
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      # Step 2: TOUCH the self-ownership tuple for that UUID. Idempotent.
+      containers:
+        - name: zed
+          # NOTE: the plain `authzed/zed:latest` image is distroless and has NO
+          # /bin/sh, so `command: [/bin/sh, -c, ...]` fails with RunContainerError.
+          # The `-debug` variant ships a busybox /bin/sh (zed at /usr/local/bin/zed).
+          # Pinned (not `latest-debug`) so the shell can't drift away again.
+          image: authzed/zed:v1.2.1-debug
+          env:
+            - name: ZED_KEYRING_PASSWORD
+              value: "local"
+            - name: SPICEDB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: spicedb-secrets
+                  key: preshared_key
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              UUID="$(cat /shared/uuid)"
+              # Pass endpoint/token as flags instead of `zed context set`: context
+              # set writes a keyring under $HOME, but the image runs as non-root
+              # (UID 65532) with no writable home -> it errors. Flags are stateless.
+              # Self-ownership: account id == user id. owner grants view + edit.
+              zed relationship touch "account:${UUID}" owner "user:${UUID}" \
+                --endpoint spicedb.microservices:50051 \
+                --token "$SPICEDB_TOKEN" \
+                --insecure \
+                --skip-version-check
+              echo "backfilled account:${UUID}#owner@user:${UUID}"
+          volumeMounts:
+            - name: shared
+              mountPath: /shared
+      volumes:
+        - name: shared
+          emptyDir: {}

@@ -1,0 +1,16 @@
+// SpiceDB initial ReBAC model (Fase 1 Slice B, ticket 06).
+// Locked in docs/fase-1-plan.md and the root Authorization GLOSSARY.
+//
+// Scope: self-ownership of an `account` only. Domain resources (`listing`, …)
+// land in Fase 2, reusing this exact vocabulary — no schema change needed to
+// move the check in or out of a service (edge-authz ADR-0001).
+
+definition user {}
+
+definition account {
+	relation owner: user
+	relation admin: user
+
+	permission view = owner + admin
+	permission edit = owner + admin
+}

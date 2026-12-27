@@ -1,0 +1,24 @@
+# The protected user-read route (Fase 1 Slice B ticket 08). Split out from
+# auth-route so the ext_authz SecurityPolicy gates ONLY /v1/users/* — the public
+# paths (/oauth2, /.well-known, /login-ui, /health) must stay unauthenticated,
+# or login and JWKS discovery would deadlock behind the very check they enable.
+#
+# Gateway API prefers the longer path prefix, so /v1/users/* resolves here
+# (gated) while other /v1/* stays on auth-route. Broader /v1 enforcement is a
+# later concern; Fase 1 enforces exactly this route.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: users-protected-route
+  namespace: microservices
+spec:
+  parentRefs:
+    - name: edge
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /v1/users
+      backendRefs:
+        - name: auth-service
+          port: 8000

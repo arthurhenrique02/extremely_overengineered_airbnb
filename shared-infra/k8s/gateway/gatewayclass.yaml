@@ -7,3 +7,9 @@ metadata:
   name: eg
 spec:
   controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  # Pin the kind data-plane Service to NodePort 30080/30443 (see envoyproxy-kind.yaml).
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: kind-nodeport
+    namespace: envoy-gateway-system

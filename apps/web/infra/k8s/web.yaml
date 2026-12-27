@@ -1,0 +1,49 @@
+# web (static SPA) in kind. Served through the edge Gateway at / so the browser
+# uses one origin for the app and the BFF (cookie + CSRF). Image web:dev is built
+# + `kind load`ed by the bring-up script.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  namespace: microservices
+  labels:
+    app: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: web
+  template:
+    metadata:
+      labels:
+        app: web
+    spec:
+      containers:
+        - name: web
+          image: web:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 2
+            periodSeconds: 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  namespace: microservices
+  labels:
+    app: web
+spec:
+  type: ClusterIP
+  selector:
+    app: web
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80

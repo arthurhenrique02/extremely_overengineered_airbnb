@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { Redis } from "ioredis";
 
 import { loadConfig } from "./config";
@@ -41,7 +42,7 @@ app.get("/auth/callback", async (c) => {
   const authReq = await store.takeAuthRequest(state);
   if (!authReq) return c.text("unknown or expired state", 400);
 
-  const tokens = await exchangeCode(conf, new URL(c.req.url), {
+  const tokens = await exchangeCode(conf, config, new URL(c.req.url), {
     verifier: authReq.verifier,
     nonce: authReq.nonce,
     state,
@@ -67,7 +68,19 @@ app.get("/api/me", async (c) => {
   const res = await fetch(`${config.authApiBase}/v1/users/me`, {
     headers: { Authorization: `Bearer ${session.accessToken}` },
   });
-  return c.json(await res.json(), res.status as 200);
+
+  // Propagate the upstream status, and only parse JSON when the body actually
+  // is JSON. The edge (Envoy ext_authz / edge-authz) can deny with a plain-text
+  // body like "forbidden" — blindly calling res.json() on that throws a
+  // SyntaxError and turns a clean 403 into a BFF 500, which the SPA then reads
+  // as "not logged in" and bounces back to login. Fail honestly instead.
+  const contentType = res.headers.get("content-type") ?? "";
+  const status = res.status as ContentfulStatusCode;
+  if (contentType.includes("application/json")) {
+    return c.json(await res.json(), status);
+  }
+  const body = await res.text();
+  return c.json({ error: "upstream_error", status: res.status, body }, status);
 });
 
 // CSRF-protected logout: destroy the server-side session, clear cookies.

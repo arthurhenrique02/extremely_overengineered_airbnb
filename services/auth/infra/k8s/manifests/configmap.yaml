@@ -12,7 +12,14 @@ data:
   # In-cluster Cockroach (services/cockroach), insecure for local kind.
   # asyncpg plaintext — no `?sslmode=` (see settings.py note).
   database_url: "cockroachdb+asyncpg://root@cockroachdb.microservices:26257/auth_db"
+  # Single OIDC issuer for the in-kind stack: the external edge-Gateway host the
+  # browser hits. The BFF uses the same value, so discovery + id_token `iss`
+  # match (docs/fase-1-kind-bringup.md). The pure-local loop (no kind) overrides
+  # this via .env to http://localhost:8000.
+  oidc_issuer: "https://auth.airbnb.local:8443"
   # Seeded confidential BFF client (ADR-0008). Secret lives in the Secret below;
   # it MUST match the BFF's BFF_CLIENT_SECRET for the token exchange.
   bff_client_id: "bff"
-  bff_redirect_uris: '["http://localhost:3000/auth/callback"]'
+  # Both callbacks are registered so the BFF can run either in kind (via the
+  # gateway) or locally (decoupled, port 3000) against this same auth.
+  bff_redirect_uris: '["https://auth.airbnb.local:8443/auth/callback","http://localhost:3000/auth/callback"]'
