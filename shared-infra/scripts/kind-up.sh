@@ -67,6 +67,14 @@ else
   echo "    edge-tls already exists"
 fi
 
+echo "==> observability (Alloy, Tempo, Loki, Mimir, Grafana, Beyla)"
+# After Envoy Gateway (its CRDs include ReferenceGrant), before the Gateway
+# (Envoy sends its spans to Alloy). First run pulls about 2 GB of images.
+k apply -k shared-infra/observability
+for d in alloy tempo loki mimir grafana; do
+  k -n observability rollout status "deploy/$d" --timeout=300s
+done
+
 echo "==> gateway + base routes"
 # envoyproxy-kind.yaml pins the data-plane Service to NodePort 30080/30443 (kind
 # has no LoadBalancer). The GatewayClass references it via parametersRef, so it
@@ -75,7 +83,8 @@ k apply -f shared-infra/k8s/gateway/envoyproxy-kind.yaml \
   -f shared-infra/k8s/gateway/gatewayclass.yaml \
   -f shared-infra/k8s/gateway/gateway.yaml \
   -f shared-infra/k8s/gateway/httproute-auth.yaml \
-  -f shared-infra/k8s/gateway/httproute-users.yaml
+  -f shared-infra/k8s/gateway/httproute-users.yaml \
+  -f shared-infra/k8s/gateway/httproute-otlp.yaml
 k -n "$NS" wait gateway/edge --for=condition=Programmed --timeout=120s
 
 echo "==> SpiceDB (PDP) + schema/seed"
@@ -139,5 +148,7 @@ curl -fsS http://localhost:8000/health/ready >/dev/null && echo "  <- auth /heal
 echo ""
 echo "==> DONE. Add to your hosts file:  127.0.0.1 auth.airbnb.local"
 echo "    Then open https://auth.airbnb.local:8443/ (accept the self-signed cert)."
+echo "    Traces, logs, metrics: kubectl --context $CTX -n observability port-forward svc/grafana 3001:3000"
+echo "    Then open http://localhost:3001/"
 [[ "$CLIENT_LOCAL" == "1" ]] && echo "    (client tier is local — start Redis, BFF, and web yourself.)"
 exit 0

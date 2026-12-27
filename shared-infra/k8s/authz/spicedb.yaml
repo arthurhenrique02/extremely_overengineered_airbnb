@@ -57,12 +57,20 @@ spec:
     spec:
       containers:
         - name: spicedb
-          image: authzed/spicedb:latest
+          image: authzed/spicedb:v1.58.0
           args:
             - serve
             - --grpc-preshared-key=$(SPICEDB_GRPC_PRESHARED_KEY)
             - --datastore-engine=memory
+            # Working flags, though `spicedb serve --help` hides them.
+            - --otel-provider=otlpgrpc
+            - --otel-endpoint=alloy.observability:4317
+            - --otel-insecure
+            - --otel-sample-ratio=1
           env:
+            # --otel-service-name sets another attribute, not service.name.
+            - name: OTEL_SERVICE_NAME
+              value: spicedb
             - name: SPICEDB_GRPC_PRESHARED_KEY
               valueFrom:
                 secretKeyRef:

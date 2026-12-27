@@ -1,0 +1,19 @@
+# Relative default paths (blocks, TSDB, compactor...) land in the data volume:
+# the container's workingDir is /data.
+multitenancy_enabled: false
+server:
+  http_listen_port: 9009
+common:
+  storage:
+    backend: filesystem
+    filesystem:
+      dir: ./store
+blocks_storage:
+  storage_prefix: blocks
+ingester:
+  ring:
+    replication_factor: 1
+    kvstore:
+      store: inmemory
+usage_stats:
+  enabled: false

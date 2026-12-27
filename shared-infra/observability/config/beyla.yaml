@@ -1,0 +1,23 @@
+# eBPF spans for the services that also have an SDK, to compare the two.
+discovery:
+  instrument:
+    - k8s_namespace: microservices
+      k8s_deployment_name: "{auth-service,bff,edge-authz}"
+  # On by default: Beyla steps aside for services that already export OTLP.
+  exclude_otel_instrumented_services: false
+ebpf:
+  # The SDKs own traceparent. Beyla joins their traces, it must not rewrite them.
+  context_propagation: disabled
+routes:
+  # Probes, and the SDKs' own exports.
+  ignored_patterns:
+    - /health/*
+    - /grpc.health.v1.Health/*
+    - /v1/traces
+    - /v1/metrics
+    - /opentelemetry.proto.collector.*
+attributes:
+  kubernetes:
+    enable: true
+otel_traces_export:
+  endpoint: http://alloy:4318

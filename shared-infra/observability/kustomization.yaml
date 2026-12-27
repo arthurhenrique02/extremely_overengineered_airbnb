@@ -1,0 +1,38 @@
+# The LGTM stack + Alloy + Beyla for local kind (Fase 1 Slice C).
+#   kubectl --context kind-airbnb apply -k shared-infra/observability
+# Generated ConfigMaps carry a content hash, so editing a file in config/ and
+# re-applying restarts the pod that reads it. See docs/fase-1-observability.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - alloy.yaml
+  - tempo.yaml
+  - loki.yaml
+  - mimir.yaml
+  - grafana.yaml
+  - beyla.yaml
+
+configMapGenerator:
+  - name: alloy-config
+    namespace: observability
+    files: [config/config.alloy]
+  - name: tempo-config
+    namespace: observability
+    files: [config/tempo.yaml]
+  - name: loki-config
+    namespace: observability
+    files: [config/loki.yaml]
+  - name: mimir-config
+    namespace: observability
+    files: [config/mimir.yaml]
+  - name: beyla-config
+    namespace: observability
+    files: [config/beyla.yaml]
+  - name: grafana-datasources
+    namespace: observability
+    files: [config/grafana-datasources.yaml]
+  - name: grafana-dashboards
+    namespace: observability
+    files: [config/grafana-dashboards.yaml, config/fase-1.json]

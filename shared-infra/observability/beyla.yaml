@@ -1,0 +1,65 @@
+# Beyla: spans from eBPF, without touching the services (config/beyla.yaml).
+# Privileged with the host's PID namespace, because it loads eBPF programs into
+# the kernel and attaches them to other pods' processes. Dev/kind only.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: beyla
+  namespace: observability
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: beyla
+rules:
+  - apiGroups: [""]
+    resources: [pods, services, nodes]
+    verbs: [list, watch]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: beyla
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: beyla
+subjects:
+  - kind: ServiceAccount
+    name: beyla
+    namespace: observability
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: beyla
+  namespace: observability
+  labels:
+    app: beyla
+spec:
+  selector:
+    matchLabels:
+      app: beyla
+  template:
+    metadata:
+      labels:
+        app: beyla
+    spec:
+      serviceAccountName: beyla
+      hostPID: true
+      containers:
+        - name: beyla
+          image: grafana/beyla:3.47.0
+          env:
+            - { name: BEYLA_CONFIG_PATH, value: /etc/beyla/beyla.yaml }
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - { name: config, mountPath: /etc/beyla }
+      volumes:
+        - name: config
+          configMap:
+            name: beyla-config

@@ -1,0 +1,23 @@
+# The browser's spans (Fase 1 Slice C): POST /v1/traces -> Alloy. Same origin as
+# the app, so no CORS. The exact match beats auth-route's /v1 prefix.
+#
+# Unauthenticated on purpose: a browser cannot hold a secret. Anyone who reaches
+# the edge can post spans, so rate-limit this before exposing it for real.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: otlp-route
+  namespace: microservices
+spec:
+  parentRefs:
+    - name: edge
+  rules:
+    - matches:
+        - path:
+            type: Exact
+            value: /v1/traces
+          method: POST
+      backendRefs:
+        - name: alloy
+          namespace: observability # allowed by the ReferenceGrant next to Alloy
+          port: 4318
