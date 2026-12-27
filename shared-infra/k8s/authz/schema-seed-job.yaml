@@ -36,7 +36,8 @@ spec:
   template:
     metadata:
       labels:
-        app: spicedb
+        # Not app: spicedb, or the SpiceDB Service would send traffic here.
+        app: spicedb-seed
     spec:
       # Never (not OnFailure): a failed attempt leaves its pod behind instead of
       # restarting in place and destroying the log — essential for debugging.
