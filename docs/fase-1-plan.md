@@ -144,9 +144,12 @@ with a **fake SpiceDB client**; integration via Testcontainers SpiceDB (spike-th
 
 ## Slice C — observability + CI
 
-Instrument and gate the real traffic from A/B.
+Instrument and gate the real traffic from A/B. Design + browser-OTel wiring:
+[`fase-1-observability.md`](fase-1-observability.md).
 
-1. **OTel SDK** in auth, BFF, edge-authz; **W3C `traceparent`** propagated across every hop.
+1. **OTel SDK** in the **browser/SPA** (OTLP/HTTP, `traceparent` parent of the BFF span) and
+   in auth, BFF, edge-authz; **W3C `traceparent`** propagated across every hop. Envoy emits
+   its own span (fallback: header-forward-only).
 2. **Beyla** (eBPF, zero-code spans) deployed to contrast with the SDK spans.
 3. **Alloy** collector → **Loki** (logs) / **Tempo** (traces) / **Mimir** (metrics) →
    **Grafana**. Minimal replicas.
