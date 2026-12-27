@@ -1,0 +1,41 @@
+# kind has no LoadBalancer provider, so the default Envoy data-plane Service
+# (type: LoadBalancer) stays EXTERNAL-IP <pending> forever AND grabs random
+# nodePorts — which never line up with kind-config's extraPortMappings
+# (30080->8080, 30443->8443). Result: nothing answers on :8443 and the Gateway
+# stays Programmed=False.
+#
+# This EnvoyProxy pins the data-plane Service to type NodePort with the exact
+# nodePorts kind maps, so host :8080/:8443 reach the http/https listeners.
+# Wired into the cluster by gatewayClass.spec.parametersRef in gatewayclass.yaml.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: kind-nodeport
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyService:
+        type: NodePort
+        patch:
+          type: StrategicMerge
+          value:
+            spec:
+              ports:
+                - name: http-80       # listener "http" (Gateway port 80)
+                  port: 80
+                  nodePort: 30080
+                - name: https-443     # listener "https" (Gateway port 443)
+                  port: 443
+                  nodePort: 30443
+                # In-cluster alias for the external issuer port. The public issuer
+                # is https://auth.airbnb.local:8443 (host nodePort -> :443), and
+                # openid-client requires discovery, the browser, and the token iss
+                # to agree on that origin. The BFF reaches it via hostAliases (host
+                # -> gateway ClusterIP) but keeps the :8443 PORT, which the Service
+                # otherwise does not expose. Add a ClusterIP-only :8443 that targets
+                # the same https listener so in-cluster :8443 == external :8443.
+                - name: https-8443
+                  port: 8443
+                  targetPort: 10443   # Envoy's internal https listener port

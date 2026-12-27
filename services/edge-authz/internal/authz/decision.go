@@ -27,6 +27,15 @@ func (a *Authorizer) Authorize(ctx context.Context, subject, method, path string
 	if err != nil {
 		return false, err
 	}
+	// "/v1/users/me" is a self-alias: the account id is the caller, not the
+	// literal "me". Resolve it to the JWT subject so self-access checks
+	// account:<sub> (granted by the caller's owner tuple) instead of a bogus
+	// account:"me" that no relationship grants. Done here (not in
+	// ResourceFromPath) so the mapping stays a pure (method,path) function and
+	// the subject is only known at this layer.
+	if r.ObjectID == "me" {
+		r.ObjectID = subject
+	}
 	allowed, err := a.checker.Check(ctx, subject, r)
 	if err != nil {
 		return false, err

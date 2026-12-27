@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -107,13 +108,17 @@ func TestVerify_RejectsWrongAudience(t *testing.T) {
 func TestVerify_RejectsTamperedSignature(t *testing.T) {
 	priv, v := newEdKeyAndVerifier(t, "dev-key-1", "auth-service", "airbnb-clients")
 	tok := signEdDSA(t, priv, "dev-key-1", validClaims("user-123"))
-	// Flip the last char of the signature segment.
-	tampered := tok[:len(tok)-1]
-	if tok[len(tok)-1] == 'A' {
-		tampered += "B"
-	} else {
-		tampered += "A"
+	// Decode the signature, flip a byte, re-encode. Flipping the last base64url
+	// *character* is unreliable: the final char's low bits are discarded on
+	// decode, so a flip can round-trip to the same signature bytes and verify
+	// (a ~1-in-3 flake). Mutating a decoded byte guarantees a different signature.
+	parts := strings.Split(tok, ".")
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		t.Fatalf("decode sig: %v", err)
 	}
+	sig[0] ^= 0xFF
+	tampered := parts[0] + "." + parts[1] + "." + base64.RawURLEncoding.EncodeToString(sig)
 
 	if _, err := v.Verify(tampered); err == nil {
 		t.Fatal("expected signature-verification error, got nil")
