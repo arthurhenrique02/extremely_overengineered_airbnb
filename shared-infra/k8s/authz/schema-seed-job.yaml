@@ -30,16 +30,23 @@ metadata:
   labels:
     app: spicedb
 spec:
-  backoffLimit: 6
+  backoffLimit: 2
+  # ttl keeps the finished pod around a while so its logs are inspectable.
+  ttlSecondsAfterFinished: 600
   template:
     metadata:
       labels:
         app: spicedb
     spec:
-      restartPolicy: OnFailure
+      # Never (not OnFailure): a failed attempt leaves its pod behind instead of
+      # restarting in place and destroying the log — essential for debugging.
+      restartPolicy: Never
       containers:
         - name: zed
-          image: authzed/zed:latest
+          # The plain `authzed/zed` image is distroless (no /bin/sh), so the
+          # `command: [/bin/sh, -c, ...]` below fails with RunContainerError. The
+          # `-debug` variant ships a busybox /bin/sh. Pinned so it can't drift.
+          image: authzed/zed:v1.2.1-debug
           env:
             - name: ZED_KEYRING_PASSWORD
               value: "local"
@@ -53,13 +60,16 @@ spec:
             - -c
             - |
               set -eu
-              zed context set local spicedb.microservices:50051 "$SPICEDB_TOKEN" --insecure
-              zed schema write /schema/schema.zed --insecure
+              # Pass endpoint/token as flags instead of `zed context set`: context
+              # set writes a keyring under $HOME, but the image runs as non-root
+              # (UID 65532) with no writable home -> it errors. Flags are stateless.
+              ZED_FLAGS="--endpoint spicedb.microservices:50051 --token $SPICEDB_TOKEN --insecure --skip-version-check"
+              zed schema write /schema/schema.zed $ZED_FLAGS
               # Seed: a demo user owns their own account (self-ownership). The
               # account id equals the user id, so GET /v1/users/{id} maps to
               # account:{id}#view@user:{caller}. Replace these ids with the
               # auth-seeded user's uuid for the end-to-end demo (ticket 08).
-              zed relationship touch account:demo-user-1 owner user:demo-user-1 --insecure
+              zed relationship touch account:demo-user-1 owner user:demo-user-1 $ZED_FLAGS
           volumeMounts:
             - name: schema
               mountPath: /schema
