@@ -1,108 +1,136 @@
-# Fase 1 — Observability (Slice C)
+# Fase 1: Observability (Slice C)
 
-How the login request becomes **one distributed trace**, browser to database,
-and where logs and metrics land. Scope is the Fase 1 acceptance bar — a single
-trace waterfall, with logs/metrics wired but lightly asserted. See
+How one request becomes **one distributed trace**, from the browser to the
+database, and where logs and metrics land. The acceptance bar is that single
+trace; logs and metrics are wired but only lightly checked. See
 [`fase-1-plan.md`](fase-1-plan.md) §Slice C and tickets 09/10.
 
-## The target waterfall
+## Try it
 
-One login request, one trace, these spans in order:
-
-```
-browser (SPA)  →  BFF  →  Envoy  →  edge-authz  →  SpiceDB
-                                          ↓
-                                        auth  →  Cockroach
+```powershell
+kubectl --context kind-airbnb -n observability port-forward svc/grafana 3001:3000
 ```
 
-Every hop is a span; W3C `traceparent` carries the trace id across all of them.
+1. Log in at `https://auth.airbnb.local:8443/`.
+2. Open `http://localhost:3001/` → Explore → Tempo → TraceQL, and run
+   `{resource.service.name="web"}`.
+3. Open the most recent trace. "Related logs" shows the log lines of every
+   service for that trace.
 
-## Export topology — everything through Alloy
+The dashboard "Fase 1: metrics and logs" has request rates and the log lines
+that belong to a trace.
 
-No service talks to a storage backend directly. Each emitter exports **OTLP** to
-the **Alloy** collector, and Alloy fans out:
+## The trace
 
 ```
-auth / BFF / edge-authz  --OTLP/gRPC-->  ┐
-browser SPA              --OTLP/HTTP-->   ├─ Alloy ─┬─ Tempo  (traces)
-Envoy                    --OTLP-->        ┘         ├─ Loki   (logs,  ticket 10)
-                                                    └─ Mimir  (metrics, ticket 10)
-                                                         → Grafana
+web (browser)
+└─ Envoy                       GET /api/me
+   └─ bff
+      └─ Envoy                 GET /v1/users/me
+         ├─ edge-authz         ext_authz Check
+         │  └─ spicedb         CheckPermission
+         └─ auth-service
+            └─ Cockroach       SELECT
 ```
 
-One `OTEL_EXPORTER_OTLP_ENDPOINT` per backend service, pointing at Alloy. The
-collector owns batching, routing and backend credentials — services stay
-backend-agnostic.
+Envoy appears twice: the browser reaches the BFF through it, and the BFF calls
+auth back through the same gateway.
 
-## Browser / SPA tracing (the part that makes the trace start at the browser)
+**Which request is traced end to end?** `GET /api/me`, the call the app makes
+right after login. The login steps themselves (`/login`, the login form,
+`/auth/callback`) are full-page navigations. A browser cannot attach a
+`traceparent` header to those, so each one starts its own trace at Envoy.
 
-Fase 1 instruments the SPA so the **browser span is the root/parent** of the BFF
-span — without it the waterfall would start at the BFF and `browser →` would be
-a fiction.
+## Everything goes through Alloy
 
-**SDK.** The web app runs `@opentelemetry/sdk-trace-web` with
-`@opentelemetry/auto-instrumentations-web` (or at least the `fetch` + XHR
-instrumentations). A `WebTracerProvider` with a `BatchSpanProcessor` exports via
-the **OTLP/HTTP** exporter — browsers cannot speak OTLP/gRPC, so HTTP is
-mandatory here (the backends use gRPC).
+No service knows where the data is stored. Each one sends OTLP to the **Alloy**
+collector, and only Alloy's config
+([`config.alloy`](../shared-infra/observability/config/config.alloy)) names the
+backends.
 
-**Two things the browser SDK does:**
+| Sender | How | Data |
+|---|---|---|
+| browser | OTLP/HTTP, `POST /v1/traces` through the gateway | traces |
+| bff, auth-service | OTLP/HTTP, `alloy:4318` | traces, metrics |
+| edge-authz | OTLP/gRPC, `alloy:4317` | traces, metrics |
+| Envoy, SpiceDB | OTLP/gRPC, `alloy:4317` | traces |
+| Beyla | OTLP/HTTP, `alloy:4318` | traces |
+| pods in `microservices` | Alloy tails their stdout | logs |
 
-1. **Emits its own span** for the user action / page load, exported to the
-   collector.
-2. **Propagates `traceparent`** — the `fetch` instrumentation injects the W3C
-   `traceparent` header onto outgoing requests to the BFF (`/api/*`, `/login`,
-   …). The BFF's OTel SDK reads it and continues the same trace, so the BFF span
-   becomes a **child** of the browser span.
+Alloy forwards traces to **Tempo**, logs to **Loki** and metrics to **Mimir**.
+**Grafana** reads all three.
 
-### Plumbing: two distinct network paths
+Services export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, so local runs
+and tests send nothing.
 
-| Path | Direction | CORS needed? | Why |
-|---|---|---|---|
-| **Span export** | browser → Alloy OTLP/HTTP receiver | **Yes** | The collector is a different origin from the SPA, so the `POST /v1/traces` is cross-origin. An HTTPRoute exposes Alloy's OTLP/HTTP receiver through the gateway (e.g. `https://auth.airbnb.local:8443/v1/traces`), and that endpoint must send CORS headers allowing the SPA origin + the `content-type`/`traceparent` headers. |
-| **`traceparent` propagation** | browser → BFF (`/api/*`) | **No** | The SPA and the BFF are served under the **same host** (`auth.airbnb.local:8443`), so these are same-origin requests. No CORS, and the browser is free to set `traceparent`. |
+## How each hop is instrumented
 
-This same-origin property (from [ADR-0002](edge/adr/0002-single-oidc-issuer-across-kind-boundary.md)
-— one host for everything) is what keeps the propagation path simple: the only
-CORS surface is the OTLP export endpoint.
+- **web**: `@opentelemetry/sdk-trace` with the `fetch` instrumentation
+  ([`telemetry.ts`](../apps/web/src/telemetry.ts)). It starts the trace and adds
+  `traceparent` to calls to the BFF. There is no XHR instrumentation because the
+  app makes no XHR calls. On only in the built app, not in `vite dev`.
+- **Envoy**: tracing on the `EnvoyProxy` resource. Its service name in Tempo is
+  `edge.microservices`. The planned fallback (forwarding headers without a span)
+  was not needed.
+- **bff**: hand-written middleware and a `fetch` wrapper
+  ([`telemetry.ts`](../services/bff/src/telemetry.ts)). Node's
+  auto-instrumentation patches Node's `http` module, which Bun's server and
+  `fetch` don't use.
+- **edge-authz**: the `otelgrpc` handlers, on the server and on the SpiceDB
+  client.
+- **auth-service**: FastAPI's built-in telemetry, plus the SQLAlchemy
+  instrumentation for the queries.
+- **SpiceDB**: its own `--otel-*` flags. They work, but `--help` hides them.
 
-### Config the SPA needs
+Health probes are not traced.
 
-- The OTLP/HTTP exporter URL (the gateway `/v1/traces` route), injectable at
-  build/runtime — not hardcoded, so it differs between local and any later env.
-- `propagateTraceHeaderCorsUrls` is **not** required for the `/api/*` calls
-  (same-origin), but the browser SDK must be configured to propagate to the BFF
-  origin.
+## The browser's span endpoint
 
-## Envoy span
+`https://auth.airbnb.local:8443/v1/traces` is the **same origin** as the app, so
+it needs no CORS, like everything else behind the gateway
+([ADR-0002](edge/adr/0002-single-oidc-issuer-across-kind-boundary.md)). The
+route matches that exact path, which beats auth's `/v1` prefix.
 
-Envoy Gateway is configured with OTel tracing on the **EnvoyProxy** resource so
-the gateway hop emits its own span between the BFF and edge-authz. If this proves
-fiddly in kind, the documented fallback is **header-forward-only**: Envoy passes
-`traceparent` through untouched (no Envoy span), and the waterfall is
-`browser → BFF → edge-authz → …` with the gateway invisible. Prefer the real
-span; fall back only if blocked, and note which is in effect.
+The endpoint is **unauthenticated**: a browser cannot keep a secret. Anyone who
+can reach the gateway can post fake spans. That is fine in kind; rate-limit it
+before exposing it anywhere else.
 
-## Backend propagation
+## Keeping secrets out
 
-auth, BFF and edge-authz each run their runtime's OTel SDK with the W3C
-trace-context propagator (the default). Each reads the inbound `traceparent`,
-creates its span as a child, and injects `traceparent` on its outbound calls
-(BFF → gateway, edge-authz → SpiceDB, auth → Cockroach). No custom propagation
-code — the SDKs' HTTP/gRPC instrumentations handle it.
+`/auth/callback?code=…` carries a live authorization code, so query strings must
+never be stored:
 
-## Logs + metrics (ticket 10, lightly asserted)
+- Alloy strips the query from every span before it reaches Tempo. Envoy, for
+  one, records the full URL.
+- The BFF logs and traces the route only.
+- Alloy ships logs from the `microservices` namespace only. Envoy's access log
+  contains the full callback URL and lives in another namespace. **Don't add it
+  to Loki without redacting it first.**
 
-- **Loki**: service logs shipped via Alloy, correlated to traces by `trace_id`
-  (the SDK puts the active trace id in the log record).
-- **Mimir**: service metrics via Alloy.
-- **Beyla** (eBPF): zero-code spans, deployed to contrast with the SDK spans in
-  Tempo.
-- One minimal Grafana view each confirms logs + metrics flow. No dashboard
-  gold-plating in Fase 1.
+## Logs and metrics
 
-## Acceptance
+- bff, edge-authz and auth-service log one JSON object per line, with `trace_id`
+  when a request is being handled. In Loki `trace_id` is structured metadata,
+  not a label; as a label it would create one stream per request. Query:
+  `{app=~".+"} | trace_id="<id>"`.
+- Mimir stores OTLP names without the unit suffix:
+  `http_server_request_duration_count`, not `…_seconds_count`.
 
-Log in once at `https://auth.airbnb.local:8443/`, open Grafana Tempo, find the
-request, and see **one** trace rendered as a single waterfall spanning
-`browser → BFF → Envoy → edge-authz → SpiceDB → auth → Cockroach`.
+## Beyla next to the SDKs
+
+Beyla watches the same three services from the kernel (eBPF), with no change to
+their code. Compare them with `{resource.telemetry.sdk.name="beyla"}`.
+
+- For **edge-authz** its spans land in the same trace as the SDK's.
+- For **bff** and **auth-service** they form separate traces.
+- It sees the network calls (including the BFF's Redis commands, which the SDK
+  setup doesn't cover), but not what happens inside the process.
+
+Its header propagation is off, so it cannot rewrite the SDKs' `traceparent`. It
+runs privileged in the host's PID namespace, which is acceptable only in dev.
+
+## Limits
+
+One replica of everything and no persistent volumes: restarting a pod loses its
+data. Grafana gives anonymous users admin rights, and is reachable only through
+`port-forward`.

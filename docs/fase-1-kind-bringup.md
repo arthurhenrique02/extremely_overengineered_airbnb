@@ -1,8 +1,8 @@
 # Fase 1 — full stack in kind (opt A), and how to decouple
 
 This is the **everything-in-kind** bring-up: Cockroach, auth, Envoy Gateway,
-SpiceDB, edge-authz, and the client tier (Redis + BFF + web) all run in one local
-kind cluster behind a single edge origin. It matches `fase-1-plan.md`'s
+SpiceDB, edge-authz, the client tier (Redis + BFF + web) and the observability
+stack all run in one local kind cluster behind a single edge origin. It matches `fase-1-plan.md`'s
 end-to-end demo. It is also built to **decouple**: one flag drops the client tier
 so you run BFF/web on the host for a fast loop.
 
@@ -24,6 +24,7 @@ browser ────────────────────────
    /                → web (nginx static SPA)
    /api /login /logout /auth        → bff        (token-handler; tokens server-side)
    /v1/users/{id}   → auth   [ext_authz: edge-authz → SpiceDB CheckPermission]
+   /v1/traces       → alloy  (the browser's spans; see fase-1-observability.md)
    /v1 /oauth2 /.well-known /login-ui /health → auth (public: login, discovery, JWKS)
 
 bff ──(code+PKCE, server-side tokens)──> auth        bff ──> redis (session store)
@@ -44,8 +45,16 @@ auth ──> cockroachdb
 ```
 
 The script is ordered and idempotent: cluster → namespace/RBAC → Cockroach →
-auth → Envoy Gateway (helm) → TLS → gateway+routes → SpiceDB+seed → edge-authz +
+auth → Envoy Gateway (helm) → TLS → observability → gateway+routes → SpiceDB+seed → edge-authz +
 ext_authz → Redis + BFF + web → point BFF at the gateway → verify.
+
+Restarting pods by hand has two side effects:
+
+- **SpiceDB** keeps everything in memory. After a restart, delete and re-apply
+  `schema-seed-job.yaml`, then `backfill-ownership-job.yaml`, or every request is
+  denied.
+- **auth** generates a new signing key on each start. Restart edge-authz after
+  it (edge-authz loads the key once, at startup), then log in again.
 
 ## The one hard part: a single OIDC issuer across the kind boundary
 
