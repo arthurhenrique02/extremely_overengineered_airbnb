@@ -67,17 +67,41 @@ export async function buildAuthRedirect(
   return { url, verifier, state, nonce };
 }
 
+/**
+ * Rebuild the callback URL the IdP should see: the configured (public)
+ * redirect_uri, carrying forward only the authorization-response query params
+ * from the URL the pod actually received.
+ *
+ * Why: the token exchange's redirect_uri MUST byte-match the one sent to
+ * /authorize, or the IdP rejects with invalid_grant ("redirect_uri does not
+ * match the authorization code"). openid-client v6 derives that redirect_uri
+ * from `currentUrl` (minus query) and offers no public override — but behind a
+ * TLS-terminating gateway the pod sees an internal http://<svc>:<port> URL, not
+ * the public issuer host the browser used at /authorize. So we hand it a
+ * currentUrl whose origin+path is the configured redirect_uri.
+ */
+export function canonicalCallbackUrl(config: Config, received: URL): URL {
+  const canonical = new URL(config.redirectUri);
+  canonical.search = received.search;
+  return canonical;
+}
+
 /** Exchange the code at the callback URL for tokens (verifies PKCE + nonce). */
 export async function exchangeCode(
   conf: oidc.Configuration,
+  config: Config,
   currentUrl: URL,
   expected: { verifier: string; nonce: string; state: string },
 ): Promise<{ accessToken: string; refreshToken: string; idToken?: string }> {
-  const tokens = await oidc.authorizationCodeGrant(conf, currentUrl, {
-    pkceCodeVerifier: expected.verifier,
-    expectedNonce: expected.nonce,
-    expectedState: expected.state,
-  });
+  const tokens = await oidc.authorizationCodeGrant(
+    conf,
+    canonicalCallbackUrl(config, currentUrl),
+    {
+      pkceCodeVerifier: expected.verifier,
+      expectedNonce: expected.nonce,
+      expectedState: expected.state,
+    },
+  );
   return {
     accessToken: tokens.access_token,
     refreshToken: tokens.refresh_token ?? "",
