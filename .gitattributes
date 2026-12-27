@@ -1,0 +1,3 @@
+# LF everywhere, Windows checkouts included: biome and gofmt reject CRLF, and a
+# CRLF shell script fails to run inside a Linux container.
+* text=auto eol=lf
