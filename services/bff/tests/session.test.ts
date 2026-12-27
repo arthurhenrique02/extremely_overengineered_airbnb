@@ -4,7 +4,10 @@ import { InMemorySessionStore } from "../src/session";
 describe("InMemorySessionStore", () => {
   test("createSession returns an opaque id that round-trips", async () => {
     const store = new InMemorySessionStore();
-    const sid = await store.createSession({ accessToken: "a", refreshToken: "r" });
+    const sid = await store.createSession({
+      accessToken: "a",
+      refreshToken: "r",
+    });
     expect(sid).toBeTruthy();
     const data = await store.getSession(sid);
     expect(data?.accessToken).toBe("a");
@@ -13,7 +16,10 @@ describe("InMemorySessionStore", () => {
 
   test("destroySession removes it", async () => {
     const store = new InMemorySessionStore();
-    const sid = await store.createSession({ accessToken: "a", refreshToken: "r" });
+    const sid = await store.createSession({
+      accessToken: "a",
+      refreshToken: "r",
+    });
     await store.destroySession(sid);
     expect(await store.getSession(sid)).toBeNull();
   });

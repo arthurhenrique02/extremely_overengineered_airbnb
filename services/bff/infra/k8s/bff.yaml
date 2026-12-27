@@ -15,6 +15,8 @@ metadata:
     app: bff
 data:
   PORT: "3000"
+  # Traces + metrics over OTLP/HTTP to the collector; unset turns them off.
+  OTEL_EXPORTER_OTLP_ENDPOINT: "http://alloy.observability:4318"
   # Issuer == auth's AUTH_OIDC_ISSUER == what the browser hits. All three equal,
   # or openid-client rejects the id_token (iss mismatch).
   BFF_ISSUER: "https://auth.airbnb.local:8443"

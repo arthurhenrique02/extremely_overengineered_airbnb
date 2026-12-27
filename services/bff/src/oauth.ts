@@ -1,6 +1,7 @@
 import * as oidc from "openid-client";
 
 import type { Config } from "./config";
+import { tracedFetch } from "./telemetry";
 
 /**
  * Thin wrapper over openid-client v6 for the authorization-code + PKCE flow.
@@ -16,15 +17,13 @@ export async function discover(config: Config): Promise<oidc.Configuration> {
   // closed and make insecure mode loud.
   if (!isHttps && !config.allowInsecureHttp) {
     throw new Error(
-      `refusing insecure issuer ${issuer.origin}: use an https issuer, ` +
-        "or set BFF_ALLOW_INSECURE=true for local dev",
+      `refusing insecure issuer ${issuer.origin}: use an https issuer, or set BFF_ALLOW_INSECURE=true for local dev`,
     );
   }
   const insecure = !isHttps && config.allowInsecureHttp;
   if (insecure) {
     console.warn(
-      `[bff] INSECURE: plain-HTTP OIDC to ${issuer.origin} ` +
-        "(BFF_ALLOW_INSECURE) — local dev only.",
+      `[bff] INSECURE: plain-HTTP OIDC to ${issuer.origin} (BFF_ALLOW_INSECURE) — local dev only.`,
     );
   }
   const conf = await oidc.discovery(
@@ -32,7 +31,12 @@ export async function discover(config: Config): Promise<oidc.Configuration> {
     config.clientId,
     config.clientSecret,
     undefined,
-    insecure ? { execute: [oidc.allowInsecureRequests] } : undefined,
+    {
+      // Trace discovery and the token exchange like any other outgoing call.
+      [oidc.customFetch]: (url, options) =>
+        tracedFetch(url, options as RequestInit),
+      execute: insecure ? [oidc.allowInsecureRequests] : [],
+    },
   );
   if (insecure) oidc.allowInsecureRequests(conf);
   return conf;
