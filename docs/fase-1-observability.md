@@ -60,6 +60,11 @@ backends.
 Alloy forwards traces to **Tempo**, logs to **Loki** and metrics to **Mimir**.
 **Grafana** reads all three.
 
+Grafana's Drilldown → Traces runs TraceQL metrics queries, which Tempo answers
+only with its `metrics_generator` on (`local-blocks` processor in
+[`tempo.yaml`](../shared-infra/observability/config/tempo.yaml)). Without it they
+fail with `empty ring`, while plain trace search keeps working.
+
 Services export only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, so local runs
 and tests send nothing.
 
