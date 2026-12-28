@@ -44,7 +44,7 @@ func TestCheck_OwnerAllowed_OtherDenied(t *testing.T) {
 			Image:        "authzed/spicedb:latest",
 			Cmd:          []string{"serve", "--grpc-preshared-key", token, "--datastore-engine", "memory"},
 			ExposedPorts: []string{"50051/tcp"},
-			WaitingFor:   wait.ForListeningPort("50051/tcp").WithStartupTimeout(60 * time.Second),
+			WaitingFor:   wait.ForLog("grpc server started serving").WithStartupTimeout(60 * time.Second),
 		},
 		Started: true,
 	})

@@ -72,8 +72,12 @@ jobs:
           tags: ${{ env.IMAGE }}:${{ github.sha }}
 
       - name: Trivy scan (fail on CRITICAL/HIGH)
-        uses: aquasecurity/trivy-action@v0.33.1
+        # The old trivy-action@v0.33.1 hardcodes Trivy v0.65.0, whose release
+        # assets were deleted upstream (404), so the install step exited 1.
+        # Action pinned by commit SHA: tags are mutable. Trivy pinned explicitly.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.76.2
           image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
           format: table
           exit-code: "1"

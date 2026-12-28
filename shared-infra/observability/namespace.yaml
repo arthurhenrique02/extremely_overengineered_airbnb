@@ -1,0 +1,10 @@
+---
+# The LGTM observability stack (Loki/Grafana/Tempo/Mimir) + Alloy collector +
+# Beyla live here, isolated from the app namespace. Fase 1 Slice C, minimal
+# replicas (dev/kind only — no HA, no persistence).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+  labels:
+    name: observability

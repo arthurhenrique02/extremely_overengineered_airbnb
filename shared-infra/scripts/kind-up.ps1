@@ -79,6 +79,14 @@ if (-not (Kubectl -n $Ns get secret edge-tls -o name --ignore-not-found)) {
   Remove-Item "$tmp", "$tmp.key", "$tmp.crt" -ErrorAction SilentlyContinue
 } else { Write-Host "    edge-tls already exists" }
 
+Write-Host "==> observability (Alloy, Tempo, Loki, Mimir, Grafana, Beyla)"
+# After Envoy Gateway (its CRDs include ReferenceGrant), before the Gateway
+# (Envoy sends its spans to Alloy). First run pulls about 2 GB of images.
+Kubectl apply -k shared-infra/observability
+foreach ($d in "alloy", "tempo", "loki", "mimir", "grafana") {
+  Kubectl -n observability rollout status "deploy/$d" --timeout=300s
+}
+
 Write-Host "==> gateway + base routes"
 # envoyproxy-kind.yaml pins the data-plane Service to NodePort 30080/30443 (kind
 # has no LoadBalancer). The GatewayClass references it via parametersRef, so it
@@ -87,7 +95,8 @@ Kubectl apply -f shared-infra/k8s/gateway/envoyproxy-kind.yaml `
   -f shared-infra/k8s/gateway/gatewayclass.yaml `
   -f shared-infra/k8s/gateway/gateway.yaml `
   -f shared-infra/k8s/gateway/httproute-auth.yaml `
-  -f shared-infra/k8s/gateway/httproute-users.yaml
+  -f shared-infra/k8s/gateway/httproute-users.yaml `
+  -f shared-infra/k8s/gateway/httproute-otlp.yaml
 Kubectl -n $Ns wait gateway/edge --for=condition=Programmed --timeout=120s
 
 Write-Host "==> SpiceDB (PDP) + schema/seed"
@@ -158,4 +167,6 @@ try {
 Write-Host ""
 Write-Host "==> DONE. Add to your hosts file:  127.0.0.1 auth.airbnb.local"
 Write-Host "    Then open https://auth.airbnb.local:8443/ (accept the self-signed cert)."
+Write-Host "    Traces, logs, metrics: kubectl --context $KubeCtx -n observability port-forward svc/grafana 3001:3000"
+Write-Host "    Then open http://localhost:3001/"
 if ($ClientLocal) { Write-Host "    (client tier is local - start Redis, BFF, and web yourself.)" }

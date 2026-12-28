@@ -13,17 +13,21 @@ describe("csrf", () => {
   });
 
   test("origin check accepts the allowed origin (via Origin header)", () => {
-    expect(originAllowed("https://app.local", null, "https://app.local")).toBe(true);
-  });
-
-  test("origin check falls back to Referer's origin", () => {
-    expect(originAllowed(null, "https://app.local/page", "https://app.local")).toBe(
+    expect(originAllowed("https://app.local", null, "https://app.local")).toBe(
       true,
     );
   });
 
+  test("origin check falls back to Referer's origin", () => {
+    expect(
+      originAllowed(null, "https://app.local/page", "https://app.local"),
+    ).toBe(true);
+  });
+
   test("origin check rejects a foreign origin and missing both", () => {
-    expect(originAllowed("https://evil.local", null, "https://app.local")).toBe(false);
+    expect(originAllowed("https://evil.local", null, "https://app.local")).toBe(
+      false,
+    );
     expect(originAllowed(null, null, "https://app.local")).toBe(false);
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { getMe, logout, type Me } from "./api";
+import { type Me, getMe, logout } from "./api";
 
 // Thin two-state app (Fase 1 ticket 05): a login entry and one protected view.
 // No design system, no router — just enough to exercise the BFF cookie session.

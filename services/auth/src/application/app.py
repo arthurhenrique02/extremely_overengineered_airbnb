@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 
 from src.adapters.persistence.database import DatabaseConfig
 from src.adapters.persistence.models._sqlalchemy.client import ClientModel
@@ -10,6 +11,7 @@ from src.adapters.rest.exception_handlers import (
 from src.application.config import configure_cors, configure_routes
 from src.application.dependencies import get_hasher
 from src.application.settings import Settings, get_settings
+from src.application.telemetry import TELEMETRY, configure_logging
 
 
 async def _seed_bff_client(db: DatabaseConfig, settings: Settings) -> None:
@@ -49,21 +51,30 @@ async def _seed_bff_client(db: DatabaseConfig, settings: Settings) -> None:
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     settings = get_settings()
+    configure_logging(settings.log_level)
     application.state.db = DatabaseConfig(
         database_url=settings.database_url,
         echo=settings.db_echo,
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
     )
+    instrumentor = SQLAlchemyInstrumentor()
+    instrumentor.instrument(engine=application.state.db.engine.sync_engine)
     try:
         await _seed_bff_client(application.state.db, settings)
         yield
     finally:
+        instrumentor.uninstrument()
         await application.state.db.close()
 
 
 def create_application() -> FastAPI:
-    application = FastAPI(title="Auth Service", version="1.0.0", lifespan=lifespan)
+    application = FastAPI(
+        title="Auth Service",
+        version="1.0.0",
+        lifespan=lifespan,
+        telemetry=TELEMETRY,
+    )
     configure_cors(application)
     configure_routes(application)
     register_exception_handlers(application)

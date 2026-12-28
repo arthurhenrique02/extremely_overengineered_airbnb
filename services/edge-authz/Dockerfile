@@ -1,5 +1,5 @@
 # Static, minimal image for the hot-path translator (ADR-0001: fast + light).
-FROM golang:1.24 AS build
+FROM golang:1.26 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

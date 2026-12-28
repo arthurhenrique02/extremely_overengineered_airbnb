@@ -144,9 +144,12 @@ with a **fake SpiceDB client**; integration via Testcontainers SpiceDB (spike-th
 
 ## Slice C — observability + CI
 
-Instrument and gate the real traffic from A/B.
+Instrument and gate the real traffic from A/B. Design + browser-OTel wiring:
+[`fase-1-observability.md`](fase-1-observability.md).
 
-1. **OTel SDK** in auth, BFF, edge-authz; **W3C `traceparent`** propagated across every hop.
+1. **OTel SDK** in the **browser/SPA** (OTLP/HTTP, `traceparent` parent of the BFF span) and
+   in auth, BFF, edge-authz; **W3C `traceparent`** propagated across every hop. Envoy emits
+   its own span (fallback: header-forward-only).
 2. **Beyla** (eBPF, zero-code spans) deployed to contrast with the SDK spans.
 3. **Alloy** collector → **Loki** (logs) / **Tempo** (traces) / **Mimir** (metrics) →
    **Grafana**. Minimal replicas.
@@ -155,8 +158,8 @@ Instrument and gate the real traffic from A/B.
    (pytest / bun test / go test) → build image → **Trivy** scan → **Cosign keyless sign**
    (GH OIDC) → push. Deploy stays manual.
 
-**Done (Slice C):** one login request's **single trace waterfall** (`browser → BFF → Envoy →
-edge-authz → SpiceDB → auth → Cockroach`) visible in Grafana Tempo; CI green on PR for each
+**Done (Slice C):** the `GET /api/me` call right after login is a **single trace waterfall**
+(`browser → Envoy → BFF → Envoy → edge-authz → SpiceDB → auth → Cockroach`) visible in Grafana Tempo; CI green on PR for each
 changed project, images scanned + signed in the registry.
 
 ---
@@ -168,8 +171,8 @@ changed project, images scanned + signed in the registry.
 2. Open `apps/web` → login → redirected through BFF's code+PKCE → protected page renders; the
    browser holds **only** an opaque cookie (verify: no JWT in storage/network to the browser).
 3. `GET` own account via the protected route → `200`; `GET` another account → `403` at the edge.
-4. In Grafana Tempo: find the login request → one trace spanning browser→BFF→Envoy→edge-authz→
-   SpiceDB→auth→Cockroach.
+4. In Grafana Tempo: find the `GET /api/me` call after login → one trace spanning
+   browser→Envoy→BFF→Envoy→edge-authz→SpiceDB→auth→Cockroach.
 5. CI: a PR touching `services/bff/**` runs only BFF lint/test/build/scan/sign; image appears
    signed in the registry (`cosign verify`).
 

@@ -13,6 +13,16 @@ metadata:
   name: kind-nodeport
   namespace: envoy-gateway-system
 spec:
+  # Envoy's own spans, so the gateway is a visible hop in every trace.
+  telemetry:
+    tracing:
+      samplingRate: 100
+      provider:
+        type: OpenTelemetry
+        backendRefs:
+          - name: alloy
+            namespace: observability
+            port: 4317
   provider:
     type: Kubernetes
     kubernetes:

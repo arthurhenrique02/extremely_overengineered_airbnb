@@ -7,7 +7,9 @@ import { expect, test } from "@playwright/test";
 const EMAIL = process.env.E2E_EMAIL ?? "arthur@example.com";
 const PASSWORD = process.env.E2E_PASSWORD ?? "secret123";
 
-test("log in through the BFF and land on the protected view", async ({ page }) => {
+test("log in through the BFF and land on the protected view", async ({
+  page,
+}) => {
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
 

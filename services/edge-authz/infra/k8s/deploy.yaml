@@ -43,6 +43,11 @@ spec:
           image: edge-authz:dev
           imagePullPolicy: IfNotPresent
           env:
+            - name: OTEL_SERVICE_NAME
+              value: edge-authz
+            # Traces + metrics over OTLP/gRPC to the collector; unset = off.
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://alloy.observability:4317"
             - name: EDGE_AUTHZ_LISTEN
               value: ":9191"
             - name: EDGE_AUTHZ_JWKS_URL

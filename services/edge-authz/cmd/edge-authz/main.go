@@ -1,6 +1,4 @@
 // Command edge-authz runs the Envoy ext_authz translator (ADR-0001).
-// Build-gated in the sandbox (grpc / go-control-plane / authzed-go are not in
-// the module cache); built and run in CI and in-cluster.
 package main
 
 import (
@@ -10,26 +8,30 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
-
-	authv3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/health"
-	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/arthur/edge-authz/internal/authz"
 	"github.com/arthur/edge-authz/internal/config"
 	"github.com/arthur/edge-authz/internal/server"
 	"github.com/arthur/edge-authz/internal/spicedb"
+	"github.com/arthur/edge-authz/internal/telemetry"
 	"github.com/arthur/edge-authz/internal/token"
 )
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	log := slog.New(telemetry.LogHandler{Handler: slog.NewJSONHandler(os.Stdout, nil)})
 
 	cfg, err := config.Load()
 	if err != nil {
 		log.Error("config", "err", err)
+		os.Exit(1)
+	}
+
+	stopTelemetry, err := telemetry.Setup(context.Background())
+	if err != nil {
+		log.Error("telemetry", "err", err)
 		os.Exit(1)
 	}
 
@@ -51,15 +53,26 @@ func main() {
 		os.Exit(1)
 	}
 
-	grpcServer := grpc.NewServer()
-	authv3.RegisterAuthorizationServer(grpcServer, server.New(verifier, authz.NewAuthorizer(checker), log))
-	// gRPC health so k8s probes (and Envoy) can see readiness.
-	healthpb.RegisterHealthServer(grpcServer, health.NewServer())
+	grpcServer := server.NewGRPC(server.New(verifier, authz.NewAuthorizer(checker), log))
+
+	// On SIGTERM finish in-flight checks; Serve then returns nil.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
+	go func() {
+		<-stop
+		grpcServer.GracefulStop()
+	}()
 
 	log.Info("edge-authz listening", "addr", cfg.ListenAddr, "spicedb", cfg.SpiceDBAddr)
 	if err := grpcServer.Serve(lis); err != nil {
 		log.Error("serve", "err", err)
 		os.Exit(1)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := stopTelemetry(ctx); err != nil {
+		log.Error("flush telemetry", "err", err)
 	}
 }
 
@@ -77,7 +90,7 @@ func loadVerifier(cfg config.Config) (*token.Verifier, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err

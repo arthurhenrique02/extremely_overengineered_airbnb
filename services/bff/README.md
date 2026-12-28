@@ -13,19 +13,16 @@ tokens **server-side in Redis**, and hands the browser only an opaque
 - `GET /api/me` → proxy `/v1/users/me` using the server-side access token.
 - `POST /logout` → CSRF-checked (double-submit + Origin/Referer); destroy session.
 
-## Verified vs. not
-
-- **`bun test` (runs here, no install):** PKCE S256 (RFC 7636 vector), CSRF
-  double-submit + origin check, in-memory session store — the pure logic.
-- **Install-gated (`bun install` → hono/openid-client/ioredis):** the route
-  wiring (`src/index.ts`), the openid-client flow (`src/oauth.ts`), and the Redis
-  adapter (`src/redisSession.ts`) are authored but not executed in the sandbox.
-  An MSW-mocked callback→/api/me integration test and deploy into kind come with
-  a Redis instance + the seeded BFF client.
+## Develop
 
 ```bash
 bun install
 cp .env.example .env   # set BFF_CLIENT_SECRET to the seeded client's secret
-bun test               # pure-logic suite
+bun run lint && bun run typecheck && bun test
 bun run dev
 ```
+
+The tests cover PKCE, CSRF, sessions, the OAuth callback URL and trace
+propagation. The openid-client flow and the Redis store are exercised only in
+kind. Telemetry is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set. See
+[`docs/fase-1-observability.md`](../../docs/fase-1-observability.md).
